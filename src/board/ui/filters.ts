@@ -1,5 +1,9 @@
 import { useCallback, useState } from "react";
-import type { AssigneeFilter, CardSort, LinearProjectFilter } from "../layout";
+import { useRpc, useSdk } from "@get-bb/plugin-sdk/app";
+import type { bbSidebarRpcContract } from "../../contract";
+import { errorDetail, toast } from "../../lib/toast";
+import { cardPinKeys, pinsWithThread, type CardSort, type LayoutCard } from "../layout";
+import type { AssigneeFilter, LinearProjectFilter } from "../card-filters";
 import { STORAGE_KEYS } from "../../lib/storage-keys";
 import { readStorageRaw } from "../../lib/storage-codec";
 import { safeSetItem } from "../../lib/safe-storage";
@@ -81,9 +85,27 @@ export function useBoardFilters() {
   const [pinnedCards, setPinnedState] = useState<ReadonlySet<string>>(
     () => new Set(read(boardPinnedCards.key, [], isStringList)),
   );
-  /** Pins `keys[0]`, or unpins every key when any is pinned (see `cardPinKeys`). */
+  const sidebarRpc = useRpc<typeof bbSidebarRpcContract>();
+  const sdk = useSdk();
+  /**
+   * Pin or unpin a card. A card with a root thread pins that thread, so the
+   * board and the sidebar share one pin. Any other card toggles its board pin:
+   * pins its first key, or unpins every key when any is pinned (see `cardPinKeys`).
+   */
   const toggleCardPin = useCallback(
-    (keys: readonly string[]) => {
+    (item: LayoutCard) => {
+      const thread = item.thread;
+      if (pinsWithThread(thread)) {
+        const { isPinned, id: threadId } = thread;
+        const change = isPinned ? sdk.threads.unpin({ threadId }) : sidebarRpc.call("pin", { threadId });
+        change.catch((error: unknown) => {
+          toast.error(isPinned ? "Could not unpin the thread" : "Could not pin the thread", {
+            description: errorDetail(error),
+          });
+        });
+        return;
+      }
+      const keys = cardPinKeys(item.card);
       setPinnedState((current) => {
         const next = new Set(current);
         if (keys.some((key) => next.has(key))) for (const key of keys) next.delete(key);
@@ -92,7 +114,7 @@ export function useBoardFilters() {
         return next;
       });
     },
-    [boardPinnedCards.key],
+    [boardPinnedCards.key, sdk, sidebarRpc],
   );
   return {
     assignee,

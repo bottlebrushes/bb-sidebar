@@ -7,14 +7,8 @@ import type { SidebarProvider } from "../../ProviderGlyph";
 import { projectIconUrl } from "../../project-icons";
 import { relativeTimeLabel } from "../../relative-time";
 import type { BoardCard, boardRpcContract, BoardSnapshot } from "../contract";
-import {
-  buildLayout,
-  cardPassesFilters,
-  cardPinKeys,
-  coveringAncestor,
-  type LayoutCard,
-  type LayoutColumn,
-} from "../layout";
+import { buildLayout, coveringAncestor, type LayoutCard, type LayoutColumn } from "../layout";
+import { cardPassesFilters } from "../card-filters";
 import { threadDisplayTitle } from "../../inbox";
 import { canParkThread } from "../../lifecycle";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/Popover";
@@ -123,11 +117,12 @@ export function BoardView({
             isSettled,
             // `now` only ages settled threads off the board; a refetch is fresh enough.
             now: Date.now(),
-            includeCard: (card) => {
+            // A pinned card shows whoever it is assigned to and whatever its Linear project; the search still applies.
+            includeCard: (card, pinned) => {
               const thread = searching && card.threadId ? threadsById.get(card.threadId) : undefined;
               return cardPassesFilters(card, {
-                assignee: filters.assignee,
-                linearProject: filters.linearProject,
+                assignee: pinned ? "all" : filters.assignee,
+                linearProject: pinned ? "all" : filters.linearProject,
                 viewerId,
                 search,
                 threadTitle: thread ? threadDisplayTitle(thread) : null,
@@ -266,7 +261,7 @@ export function BoardView({
         openCard(item.card);
         return;
       case "pin":
-        filters.toggleCardPin(cardPinKeys(item.card));
+        filters.toggleCardPin(item);
         return;
       case "startOwn":
         startThread(item.card);

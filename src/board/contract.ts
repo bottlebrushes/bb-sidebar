@@ -107,6 +107,10 @@ export const boardProjectSchema = z
     syncError: z.string().nullable(),
     /** Explicit shipped Linear state ids; null uses every completed state. */
     shippedStateIds: z.array(z.string()).nullable(),
+    /** The bb project a card's thread starts in from the card page; null is the card's own project. */
+    threadProjectId: z.string().nullable(),
+    /** The environment provider a card's thread starts on (e.g. boxes-dev); null is a git worktree. */
+    threadEnvironmentProviderId: z.string().nullable(),
   })
   .strict();
 export type BoardProject = z.infer<typeof boardProjectSchema>;
@@ -130,6 +134,26 @@ export const boardSnapshotSchema = z
   })
   .strict();
 export type BoardSnapshot = z.infer<typeof boardSnapshotSchema>;
+
+/**
+ * What the thread header's Linear chip shows: the thread's (or a card page's)
+ * Linear card with its column, "No Linear card" where the project works from
+ * Linear, or nothing.
+ */
+const chipCardSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("hidden") }).strict(),
+  z.object({ status: z.literal("none") }).strict(),
+  z
+    .object({
+      status: z.literal("card"),
+      card: boardCardSchema,
+      column: boardColumnSchema,
+      /** AI short label for a long title; null while it is generated or when the title is short. */
+      shortTitle: z.string().nullable(),
+    })
+    .strict(),
+]);
+export type ChipCard = z.infer<typeof chipCardSchema>;
 
 const id = z.string().trim().min(1);
 const title = z.string().trim().min(1).max(500);
@@ -192,8 +216,12 @@ export const boardRpcContract = defineRpcContract({
     input: z.object({ cardId: id }).strict(),
     output: z.object({ ok: z.boolean() }).strict(),
   },
+  /**
+   * Link a card to a thread, or unlink it with null. A thread that already
+   * holds another card is refused unless `replace` frees that card first.
+   */
   linkThread: {
-    input: z.object({ cardId: id, threadId: id.nullable() }).strict(),
+    input: z.object({ cardId: id, threadId: id.nullable(), replace: z.boolean().optional() }).strict(),
     output: boardCardSchema,
   },
   setBlocked: {
@@ -303,8 +331,37 @@ export const boardRpcContract = defineRpcContract({
     input: z.object({ projectId: id, linearStateIds: z.array(id).max(50).nullable() }).strict(),
     output: boardProjectSchema,
   },
+  /** Where this project's card threads start: bb project and environment provider; null keeps the default. */
+  setCardThreadDefaults: {
+    input: z
+      .object({ projectId: id, threadProjectId: id.nullable(), threadEnvironmentProviderId: id.nullable() })
+      .strict(),
+    output: boardProjectSchema,
+  },
+  /** Environment providers a card thread can start on, for the settings picker. */
+  listEnvironmentProviders: {
+    input: z.object({ projectId: id }).strict(),
+    output: z.array(z.object({ id: z.string(), displayName: z.string() }).strict()),
+  },
   syncNow: {
     input: z.object({ projectId: id.optional() }).strict(),
     output: z.object({ ok: z.boolean() }).strict(),
+  },
+  /** The header chip of a thread (`threadId`) or of a card page (`cardId`) in `projectId`. */
+  chipCard: {
+    input: z
+      .object({ threadId: id.optional(), cardId: id.optional(), projectId: id })
+      .strict()
+      .refine((v) => (v.threadId === undefined) !== (v.cardId === undefined), {
+        message: "Pass threadId or cardId",
+      }),
+    output: chipCardSchema,
+  },
+  /** Linear cards the chip can link a thread to, without descriptions, and the key's Linear user. */
+  chipCandidates: {
+    input: z.object({}).strict(),
+    output: z
+      .object({ columns: z.array(boardColumnSchema), cards: z.array(boardCardSchema), viewerId: z.string().nullable() })
+      .strict(),
   },
 });

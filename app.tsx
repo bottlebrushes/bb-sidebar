@@ -10,6 +10,7 @@ import { registerThreadHeaderAction } from "./src/bb-sdk";
 import { registerSnoozeCommands } from "./src/lib/snooze-commands";
 import { SubthreadComposer } from "./src/SubthreadComposer";
 import { CARD_PAGE_PATH, CardPage, CardPageHeader } from "./src/board/ui/CardPage";
+import { ThreadLinearCardChip } from "./src/board/ui/LinearCardChip";
 import { openSubthreadComposer } from "./src/useSubthreadComposer";
 
 export default definePluginApp((app) => {
@@ -32,6 +33,14 @@ export default definePluginApp((app) => {
     id: "parent",
     title: "Parent thread",
     component: ParentChip,
+  });
+
+  // The Linear card the thread works on, read from the board, so the header
+  // and the board never disagree.
+  registerThreadHeaderAction(app.slots, {
+    id: "linear-card",
+    title: "Linear card",
+    component: ThreadLinearCardChip,
   });
 
   // Palette commands act on the thread in view, so a thread can be snoozed

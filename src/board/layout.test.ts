@@ -1,14 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BoardCard, BoardColumn, BoardSnapshot } from "./contract";
-import {
-  assigneeMatches,
-  buildLayout,
-  cardMatchesSearch,
-  cardPassesFilters,
-  coveringAncestor,
-  orderColumn,
-} from "./layout";
+import { buildLayout, coveringAncestor, orderColumn } from "./layout";
+import { assigneeMatches, cardMatchesSearch, cardPassesFilters } from "./card-filters";
 
 function column(projectId: string, name: string, category: BoardColumn["category"], position: number): BoardColumn {
   return { id: `${projectId}:${name}`, projectId, name, category, position, linearStateId: null, color: null };
@@ -596,42 +590,59 @@ describe("pinned projects", () => {
 });
 
 describe("pinned cards", () => {
-  it("puts pinned cards first in their column, ahead of pinned projects, wherever their blocker is", () => {
-    const { columns } = buildLayout({
+  it("pins a thread's card with its sidebar pin, in sidebar order, and other cards with board pins", () => {
+    const pinned = (key: string) => ({ isPinned: true, pinSortKey: key });
+    const { columns, columnOptions } = buildLayout({
       snapshot: snapshot({
         columns: [...localColumns("a"), ...localColumns("b")],
         cards: [
           card("a1", "a:In Progress", 1),
           card("aPinned", "a:In Progress", 2),
           card("b1", "b:In Progress", 3),
-          // Pinned while its thread had no stored card yet.
           card("aThreaded", "a:In Progress", 4, { threadId: "t_s" }),
+          // A sub-item would sit under its parent; pinned, it gets its own place.
+          card("aSub", "a:In Progress", 5, { threadId: "t_sub", parentCardId: "a1" }),
+          // Board-pinned, but its child thread cannot carry a sidebar pin.
+          card("aChild", "a:In Progress", 6, { threadId: "t_c" }),
+          card("aDone", "a:Done", 1),
+          card("aDonePinned", "a:Done", 2, { threadId: "t_d" }),
         ],
         relations: [{ blockerCardId: "a1", blockedCardId: "aPinned" }],
       }),
-      threads: [thread("t_s", "a"), thread("t_v", "a"), thread("t_u", "a")],
+      threads: [
+        thread("t_s", "a", pinned("b")),
+        thread("t_v", "a", pinned("a")),
+        thread("t_d", "a", pinned("c")),
+        thread("t_sub", "a", pinned("d")),
+        thread("t_u", "a"),
+        thread("t_c", "a", { parentThreadId: "t_s" }),
+      ],
       projectId: null,
       projectNames: { a: "A", b: "B" },
       isSettled: () => false,
       now: 2_000,
+      hiddenColumns: new Set(["done"]),
       pinnedProjectIds: ["b"],
-      pinnedCardIds: new Set(["aPinned", "thread:t_s", "thread:t_v", "deleted"]),
+      // A board pin on a card whose thread the sidebar could pin is not a pin.
+      pinnedCardIds: new Set(["aPinned", "aChild", "thread:t_u", "deleted"]),
     });
-    const cards = columns.find((column) => column.name === "In Progress")!.cards;
-    expect(cards.map((entry) => `${entry.card.id}${entry.depth}`)).toEqual([
-      "aPinned0",
-      "aThreaded0",
+    const cardsIn = (name: string) =>
+      columns.find((column) => column.name === name)!.cards.map((entry) => `${entry.card.id}${entry.depth}`);
+    expect(cardsIn("In Progress")).toEqual([
       "thread:t_v0",
+      "aThreaded0",
+      "aSub0",
+      "aPinned0",
+      "aChild0",
       "b10",
       "a10",
       "thread:t_u0",
     ]);
-    expect(cards.filter((entry) => entry.pinned).map((entry) => entry.card.id)).toEqual([
-      "aPinned",
-      "aThreaded",
-      "thread:t_v",
-    ]);
+    // A hidden column still shows its pinned cards, and counts every card.
+    expect(cardsIn("Done")).toEqual(["aDonePinned0"]);
+    expect(columnOptions.find((option) => option.name === "Done")).toEqual({ name: "Done", hidden: true, count: 2 });
     // Still marked blocked, though drawn above its blocker.
-    expect(cards[0]!.blockers.map((blocker) => blocker.id)).toEqual(["a1"]);
+    const aPinned = columns.flatMap((column) => column.cards).find((entry) => entry.card.id === "aPinned")!;
+    expect(aPinned.blockers.map((blocker) => blocker.id)).toEqual(["a1"]);
   });
 });

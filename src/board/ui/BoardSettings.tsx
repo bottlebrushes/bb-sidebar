@@ -4,14 +4,10 @@ import { toast } from "../../lib/toast";
 import { Icon } from "../../components/Icon";
 import type { BoardColumn, BoardProject, boardRpcContract } from "../contract";
 import { COLUMN_CATEGORIES, type ColumnCategory } from "../model";
+import { CardThreadDefaultsEditor } from "./CardThreadDefaultsEditor";
+import { buttonClass, primaryClass, selectClass } from "./settings-classes";
+import { ShippedColumnsEditor } from "./ShippedColumnsEditor";
 import { useBoard } from "./useBoard";
-
-const selectClass =
-  "h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring focus:ring-1 focus:ring-ring disabled:opacity-50";
-const buttonClass =
-  "inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent disabled:opacity-50";
-const primaryClass =
-  "inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50";
 
 const CATEGORY_LABELS: Record<ColumnCategory, string> = {
   backlog: "Backlog",
@@ -216,22 +212,25 @@ function ProjectBoardRow({
           aria-expanded={editing}
           onClick={() => setEditing((open) => !open)}
         >
-          Columns
+          Edit
         </button>
       </div>
       {editing ? (
-        link ? (
-          <>
-            <ColumnOrderEditor projectId={projectId} columns={columns} onDone={() => setEditing(false)} />
-            <ShippedColumnsEditor
-              projectId={projectId}
-              columns={columns}
-              shippedStateIds={boardProject?.shippedStateIds ?? null}
-            />
-          </>
-        ) : (
-          <ColumnEditor projectId={projectId} columns={columns} onDone={() => setEditing(false)} />
-        )
+        <>
+          {link ? (
+            <>
+              <ColumnOrderEditor projectId={projectId} columns={columns} onDone={() => setEditing(false)} />
+              <ShippedColumnsEditor
+                projectId={projectId}
+                columns={columns}
+                shippedStateIds={boardProject?.shippedStateIds ?? null}
+              />
+            </>
+          ) : (
+            <ColumnEditor projectId={projectId} columns={columns} onDone={() => setEditing(false)} />
+          )}
+          <CardThreadDefaultsEditor projectId={projectId} boardProject={boardProject} />
+        </>
       ) : link ? (
         <p className="mt-1 text-xs text-muted-foreground">
           {boardProject?.syncError ? (
@@ -465,86 +464,6 @@ function ColumnOrderEditor({
           }
         >
           Save
-        </button>
-      </div>
-    </div>
-  );
-}
-function ShippedColumnsEditor({
-  projectId,
-  columns,
-  shippedStateIds,
-}: {
-  projectId: string;
-  columns: BoardColumn[];
-  shippedStateIds: string[] | null;
-}) {
-  const rpc = useRpc<typeof boardRpcContract>();
-  const selectable = columns.filter((column) => column.linearStateId !== null);
-  const [draft, setDraft] = useState<string[]>(
-    () =>
-      shippedStateIds ??
-      selectable.filter((column) => column.category === "completed").map((column) => column.linearStateId!),
-  );
-  const [saving, setSaving] = useState(false);
-  const save = (linearStateIds: string[] | null, message: string) => {
-    setSaving(true);
-    rpc
-      .call("setShippedColumns", { projectId, linearStateIds })
-      .then(
-        () => {
-          toast.success(message);
-        },
-        (caught: unknown) => {
-          toast.error("Could not save shipped columns", {
-            description: caught instanceof Error ? caught.message : undefined,
-          });
-        },
-      )
-      .finally(() => setSaving(false));
-  };
-
-  return (
-    <div className="mt-3 border-t border-border pt-3">
-      <p className="text-xs font-medium text-foreground">Shipped columns</p>
-      <p className="mt-1 text-[11px] text-muted-foreground">
-        Entering a selected completed column archives the linked thread. Canceled and duplicate columns only notify.
-      </p>
-      <div className="mt-2 grid gap-1 sm:grid-cols-2">
-        {selectable.map((column) => (
-          <label key={column.id} className="flex items-center gap-2 text-xs text-foreground">
-            <input
-              type="checkbox"
-              checked={draft.includes(column.linearStateId!)}
-              disabled={saving}
-              onChange={(event) =>
-                setDraft((current) =>
-                  event.target.checked
-                    ? [...current, column.linearStateId!]
-                    : current.filter((id) => id !== column.linearStateId),
-                )
-              }
-            />
-            {column.name}
-          </label>
-        ))}
-      </div>
-      <div className="mt-2 flex items-center gap-2">
-        <button
-          type="button"
-          disabled={saving}
-          className={buttonClass}
-          onClick={() => save(null, "Shipped columns use completed states")}
-        >
-          Use completed states
-        </button>
-        <button
-          type="button"
-          disabled={saving}
-          className={primaryClass}
-          onClick={() => save(draft, "Shipped columns saved")}
-        >
-          Save shipped columns
         </button>
       </div>
     </div>

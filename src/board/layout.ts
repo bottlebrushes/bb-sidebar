@@ -4,6 +4,7 @@ import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
 import type { BoardCard, BoardColumn, BoardRelation, BoardSnapshot, ColumnCategory } from "./contract";
 import { filterByProjects, threadDisplayTitle } from "../inbox";
 import { isThreadWorking } from "../lifecycle";
+import { sortPinnedThreads } from "../pinned-order";
 
 const CATEGORY_RANK: Record<ColumnCategory, number> = {
   backlog: 0,
@@ -20,7 +21,7 @@ export interface LayoutCard {
   card: BoardCard;
   /** True for a thread with no stored card; moving it creates one. */
   virtual: boolean;
-  /** Pinned on this device: drawn first in its column. */
+  /** Pinned (its thread's sidebar pin, or a board pin): drawn first in its column, whatever the filters. */
   pinned: boolean;
   thread: PluginSidebarThread | null;
   /** Indentation under a blocker in the same column. */
@@ -85,8 +86,11 @@ interface LayoutInput {
   projectNames: Readonly<Record<string, string>>;
   isSettled(thread: PluginSidebarThread): boolean;
   now: number;
-  /** Which cards to draw; blockers and parents still resolve against every card. */
-  includeCard?(card: BoardCard): boolean;
+  /**
+   * Which cards to draw; blockers and parents still resolve against every
+   * card. `pinned` cards are drawn in hidden columns too.
+   */
+  includeCard?(card: BoardCard, pinned: boolean): boolean;
   /** Lowercase column names to leave off the board. */
   hiddenColumns?: ReadonlySet<string>;
   /** Card order within a column; defaults to the board's own order. */
@@ -97,15 +101,24 @@ interface LayoutInput {
    */
   pinnedProjectIds?: readonly string[];
   /**
-   * Pinned cards: a stored card id, or `thread:<thread id>` for a thread's
-   * card, which also matches the stored card the thread gets later. Pinned
-   * cards come first in their column, ahead of pinned projects.
+   * Board pins, for cards whose pin is not their thread's (`pinsWithThread`):
+   * a stored card id, or `thread:<thread id>` for a thread's card, which also
+   * matches the stored card the thread gets later.
    */
   pinnedCardIds?: ReadonlySet<string>;
 }
 
 /**
- * Keys a card pin may be saved under: its own id, and for a card with a
+ * Whether a card's pin is its thread's sidebar pin: a root thread still in
+ * the list. Other cards (no thread, or a child thread, which bb does not pin)
+ * keep a board pin saved per browser.
+ */
+export function pinsWithThread(thread: PluginSidebarThread | null | undefined): thread is PluginSidebarThread {
+  return thread != null && !thread.isArchived && thread.parentThreadId === null;
+}
+
+/**
+ * Keys a board pin may be saved under: its own id, and for a card with a
  * thread the thread's card id, so a pin made while the thread had no stored
  * card still holds after it gets one.
  */
@@ -125,61 +138,6 @@ interface BoardLayout {
   columns: LayoutColumn[];
   /** Every column in view, hidden ones included, for the column filter. */
   columnOptions: Array<{ name: string; hidden: boolean; count: number }>;
-}
-
-/** "all", "me", "unassigned", or `user:<linear user id>`. */
-export type AssigneeFilter = string;
-
-/**
- * Whether a card passes the assignee filter. Cards without a Linear issue
- * (local cards and threads) are the user's own work, so "me" keeps them.
- */
-export function assigneeMatches(card: BoardCard, filter: AssigneeFilter, viewerId: string | null): boolean {
-  if (filter === "all") return true;
-  if (filter === "me") return card.linear === null || (viewerId !== null && card.assignee?.id === viewerId);
-  if (filter === "unassigned") return card.linear !== null && card.assignee === null;
-  return card.assignee?.id === filter.slice("user:".length);
-}
-
-/** "all", "none" (cards outside any Linear project), or `project:<linear project id>`. */
-export type LinearProjectFilter = string;
-
-/**
- * Whether a card matches a board search: every whitespace-separated term,
- * case-insensitive, appears in its Linear id, title, description, Linear
- * project name, or its thread's title. A blank query matches everything.
- */
-export function cardMatchesSearch(card: BoardCard, query: string, threadTitle: string | null = null): boolean {
-  const terms = query.toLowerCase().split(/\s+/u).filter(Boolean);
-  if (terms.length === 0) return true;
-  const haystack = [card.linear?.identifier, card.title, card.description, card.linearProject?.name, threadTitle]
-    .filter(Boolean)
-    .join("\n")
-    .toLowerCase();
-  return terms.every((term) => haystack.includes(term));
-}
-
-/** Whether a card is drawn: it passes the assignee and Linear project filters and matches the search. */
-export function cardPassesFilters(
-  card: BoardCard,
-  filter: {
-    assignee: AssigneeFilter;
-    linearProject: LinearProjectFilter;
-    viewerId: string | null;
-    search: string;
-    threadTitle: string | null;
-  },
-): boolean {
-  const projectMatches =
-    filter.linearProject === "all" ||
-    (filter.linearProject === "none"
-      ? card.linearProject === null
-      : card.linearProject?.id === filter.linearProject.slice("project:".length));
-  return (
-    projectMatches &&
-    assigneeMatches(card, filter.assignee, filter.viewerId) &&
-    cardMatchesSearch(card, filter.search, filter.threadTitle)
-  );
 }
 
 /** Days a settled thread stays on the board, like a finished Linear issue. */
@@ -330,6 +288,22 @@ export function buildLayout(input: LayoutInput): BoardLayout {
   }
 
   const hidden = input.hiddenColumns ?? new Set<string>();
+  // A card with a root thread is pinned exactly when the sidebar pins that
+  // thread, and those pins keep the sidebar's order; other cards use board pins.
+  const threadPinOrder = new Map(
+    sortPinnedThreads(threads.filter((thread) => thread.isPinned && pinsWithThread(thread))).map((thread, index) => [
+      thread.id,
+      index,
+    ]),
+  );
+  const boardPins = input.pinnedCardIds ?? new Set<string>();
+  /** Place among the pins (sidebar pins first, in sidebar order), or null when unpinned. */
+  const pinOrder = (card: BoardCard): number | null => {
+    const thread = card.threadId ? threadsById.get(card.threadId) : undefined;
+    if (pinsWithThread(thread)) return threadPinOrder.get(thread.id) ?? null;
+    return cardPinKeys(card).some((key) => boardPins.has(key)) ? threadPinOrder.size : null;
+  };
+  const isPinned = (card: BoardCard) => pinOrder(card) !== null;
   // A card without a Linear issue exists for its thread, so it leaves the
   // board once that thread is archived (or gone from the thread list).
   const threadGone = (card: BoardCard) => {
@@ -339,14 +313,19 @@ export function buildLayout(input: LayoutInput): BoardLayout {
   };
   const inScope = allCards.filter(
     (card) =>
-      (projectId === null || card.projectId === projectId) && !threadGone(card) && (input.includeCard?.(card) ?? true),
+      (projectId === null || card.projectId === projectId) &&
+      !threadGone(card) &&
+      (input.includeCard?.(card, isPinned(card)) ?? true),
   );
-  const isHiddenCard = (card: BoardCard) => hidden.has(columnsById.get(card.columnId)?.name.trim().toLowerCase() ?? "");
+  const isHiddenCard = (card: BoardCard) =>
+    !isPinned(card) && hidden.has(columnsById.get(card.columnId)?.name.trim().toLowerCase() ?? "");
   const shown = new Set(inScope.filter((card) => !isHiddenCard(card)).map((card) => card.id));
   // A sub-item lives under its parent card (the sub-item list) whenever any
-  // ancestor is on screen; it gets its own place only when none is.
+  // ancestor is on screen; it gets its own place only when none is. A pinned
+  // card always gets its own place.
   const nested = new Set<string>();
   for (const card of inScope) {
+    if (isPinned(card)) continue;
     const seen = new Set<string>([card.id]);
     for (
       let parentId = card.parentCardId;
@@ -360,13 +339,13 @@ export function buildLayout(input: LayoutInput): BoardLayout {
       seen.add(parentId);
     }
   }
-  // A duplicate folds into its main card when the main is on screen.
+  // A duplicate folds into its main card when the main is on screen, unless it is pinned.
   const mainOf = new Map(snapshot.duplicates.map((row) => [row.duplicateCardId, row.mainCardId]));
   const foldedInto = new Map<string, BoardCard[]>();
   const visibleCards = inScope.filter((card) => {
     if (nested.has(card.id)) return false;
     const main = mainOf.get(card.id);
-    if (main === undefined || !shown.has(main) || nested.has(main)) return true;
+    if (main === undefined || !shown.has(main) || nested.has(main) || isPinned(card)) return true;
     const list = foldedInto.get(main) ?? [];
     list.push(card);
     foldedInto.set(main, list);
@@ -425,11 +404,14 @@ export function buildLayout(input: LayoutInput): BoardLayout {
     cardsByGroup.set(group, list);
   }
   const pinRank = new Map((input.pinnedProjectIds ?? []).map((id, index) => [id, index]));
-  const pinnedCards = input.pinnedCardIds ?? new Set<string>();
-  const isPinned = (card: BoardCard) => cardPinKeys(card).some((key) => pinnedCards.has(key));
-  // Pinned cards (by project pin order among themselves), then pinned projects, then the rest.
-  const rank = (card: BoardCard) =>
-    (isPinned(card) ? 0 : pinRank.size + 1) + (pinRank.get(card.projectId) ?? pinRank.size);
+  // Sidebar pins in the sidebar's order, then board pins by project pin
+  // order, then pinned projects, then the rest.
+  const rank = (card: BoardCard) => {
+    const order = pinOrder(card);
+    const projectRank = pinRank.get(card.projectId) ?? pinRank.size;
+    if (order === null) return threadPinOrder.size + pinRank.size + 1 + projectRank;
+    return order < threadPinOrder.size ? order : order + projectRank;
+  };
   for (const [group, cards] of cardsByGroup) {
     // Top group under "priority-unread": every card that is not running.
     // A card without a thread of its own runs when the ancestor thread
@@ -482,8 +464,15 @@ export function buildLayout(input: LayoutInput): BoardLayout {
             ),
         ];
   const isHidden = (group: LayoutColumn) => hidden.has(group.name.trim().toLowerCase());
+  const columnOptions = ordered.map((group) => ({
+    name: group.name,
+    hidden: isHidden(group),
+    count: group.cards.length,
+  }));
+  // A hidden column still shows its pinned cards, and only those.
+  for (const group of ordered) if (isHidden(group)) group.cards = group.cards.filter((item) => item.pinned);
   return {
-    columns: ordered.filter((group) => !isHidden(group)),
-    columnOptions: ordered.map((group) => ({ name: group.name, hidden: isHidden(group), count: group.cards.length })),
+    columns: ordered.filter((group) => !isHidden(group) || group.cards.length > 0),
+    columnOptions,
   };
 }
