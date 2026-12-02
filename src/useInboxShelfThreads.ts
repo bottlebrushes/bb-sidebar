@@ -96,6 +96,7 @@ export function useInboxShelfThreads({
     const allSplit = partitionPinned(allVisible);
     return {
       activeListThreadId: activeRepresentativeThreadId(threads, activeThreadId, visible),
+      askingParentIds,
       // BB supplies pinned rows in the user's persisted pin order.
       pinnedBase: split.pinned,
       inboxBase: sortByCreatedAtDescending(activeUnpinned),

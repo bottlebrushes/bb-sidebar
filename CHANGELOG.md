@@ -40,6 +40,8 @@
 
 ### Changed
 
+- **Questions lead Active.** In Recent activity, Waiting longest, and Date created, a thread waiting on you (a question, approval, or prompt, its own or a child's) moves to the top of Active, ahead of the mode's order, and goes back to its place once answered. bb moves neither the activity time nor the attention time when a question arrives, so these threads used to stay wherever their last turn had put them. Manual and Project order are unchanged.
+
 - **New default settings.** A new install, and any install that has never saved its sidebar settings, now starts with shelves docked to the bottom, child threads listed newest first with their provider icons instead of colour circles, and project colors on with no stripes: project names are coloured and rows have no stripe. "Dock shelves to the bottom" is no longer marked experimental. "Settle quiet threads" is now off for new installs. An install that already had sidebar data keeps settling quiet threads, as with "Settle finished pull requests" when that became opt-in: the switch stays on until you turn it off, and saving any other setting keeps it on. Saved settings keep their values.
 
 ### Fixed
