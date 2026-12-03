@@ -299,7 +299,7 @@ export function createServerCli(
         name: "board",
         summary: "List and change board cards, their blockers and parents, and Linear links",
         usage:
-          "bb sidebar board <list|show|project|create|move|block|unblock|parent|duplicate|link|shipped|sync> [args]",
+          "bb sidebar board <list|show|project|create|move|block|unblock|parent|duplicate|link|shipped|instructions|sync> [args]",
       },
     ],
     run(argv, ctx) {

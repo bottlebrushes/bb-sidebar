@@ -95,4 +95,8 @@ export const BOARD_MIGRATIONS = [
      linear_identifier  TEXT
    )`,
   `CREATE INDEX IF NOT EXISTS board_thread_links_project ON board_thread_links (project_id)`,
+  // What the board tells card threads' agents (agent-instructions.ts): NULL enabled follows the Linear
+  // link (on when linked), 0/1 overrides it; text is the board's own workflow, added after the defaults.
+  `ALTER TABLE board_projects ADD COLUMN agent_instructions_enabled INTEGER`,
+  `ALTER TABLE board_projects ADD COLUMN agent_instructions TEXT`,
 ];

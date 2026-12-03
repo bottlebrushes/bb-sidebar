@@ -31,6 +31,8 @@ export interface ProjectRow {
   shipped_columns: string | null;
   thread_project_id: string | null;
   thread_environment_provider_id: string | null;
+  agent_instructions_enabled: number | null;
+  agent_instructions: string | null;
 }
 
 export interface ColumnRow {
@@ -742,7 +744,7 @@ export class BoardStore {
           `UPDATE board_projects SET linear_team_id = ?, linear_team_key = ?, linear_team_name = ?,
            linear_project_id = ?, linear_project_name = ?, assignee_scope = ?, sync_cursor = ?,
            last_full_sync_at = ?, last_synced_at = ?, sync_error = ?, column_order = ?, shipped_columns = ?,
-           thread_project_id = ?, thread_environment_provider_id = ?
+           thread_project_id = ?, thread_environment_provider_id = ?, agent_instructions_enabled = ?, agent_instructions = ?
          WHERE project_id = ?`,
         )
         .run(
@@ -761,6 +763,8 @@ export class BoardStore {
           // Card threads that started in the target now start in their own project.
           from.thread_project_id === toId ? null : from.thread_project_id,
           from.thread_environment_provider_id,
+          from.agent_instructions_enabled,
+          from.agent_instructions,
           toId,
         );
       this.db.prepare("DELETE FROM board_columns WHERE project_id = ?").run(toId);
@@ -772,7 +776,7 @@ export class BoardStore {
       this.db
         .prepare(
           `UPDATE board_projects SET column_order = NULL, shipped_columns = NULL, thread_project_id = NULL,
-           thread_environment_provider_id = NULL WHERE project_id = ?`,
+           thread_environment_provider_id = NULL, agent_instructions_enabled = NULL, agent_instructions = NULL WHERE project_id = ?`,
         )
         .run(fromId);
       this.resetToLocal(fromId, fromColumns);
@@ -991,6 +995,8 @@ export class BoardStore {
       shippedStateIds: row.shipped_columns === null ? null : this.shippedStateIds(row.project_id),
       threadProjectId: row.thread_project_id,
       threadEnvironmentProviderId: row.thread_environment_provider_id,
+      agentInstructionsEnabled: row.agent_instructions_enabled === null ? null : row.agent_instructions_enabled === 1,
+      agentInstructions: row.agent_instructions,
     };
   }
 

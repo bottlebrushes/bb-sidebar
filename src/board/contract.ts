@@ -111,6 +111,10 @@ export const boardProjectSchema = z
     threadProjectId: z.string().nullable(),
     /** The environment provider a card's thread starts on (e.g. boxes-dev); null is a git worktree. */
     threadEnvironmentProviderId: z.string().nullable(),
+    /** Whether card threads' agents get the board's instructions; null: on when linked to Linear. */
+    agentInstructionsEnabled: z.boolean().nullable(),
+    /** This board's own workflow for agents, added after the board's default instructions. */
+    agentInstructions: z.string().nullable(),
   })
   .strict();
 export type BoardProject = z.infer<typeof boardProjectSchema>;
@@ -336,6 +340,11 @@ export const boardRpcContract = defineRpcContract({
     input: z
       .object({ projectId: id, threadProjectId: id.nullable(), threadEnvironmentProviderId: id.nullable() })
       .strict(),
+    output: boardProjectSchema,
+  },
+  /** Whether and what the board tells agents of threads that work its cards (see agent-instructions.ts). */
+  setAgentInstructions: {
+    input: z.object({ projectId: id, enabled: z.boolean().nullable(), text: z.string().max(8000).nullable() }).strict(),
     output: boardProjectSchema,
   },
   /** Environment providers a card thread can start on, for the settings picker. */

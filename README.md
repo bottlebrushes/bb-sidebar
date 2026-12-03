@@ -35,6 +35,7 @@ A stable thread list for [bb](https://github.com/get-bb/bb). Threads stay where 
 - Board columns per project: local columns edited in **Settings > BB Sidebar > Board**, or a Linear team's workflow states with two-way sync (moves, new cards, titles, priorities, blockers, and sub-items go to Linear; Linear changes arrive within about 20 seconds)
 - Drag a column header to move the column: with one project on the board this reorders that project's columns (kept across Linear syncs); with several projects the merged order is saved per browser
 - Per-project card-thread defaults (**Edit > Card threads**, or `bb sidebar board card-threads`): the bb project and environment a card's thread starts in, e.g. Linear cards from `trace-frontend` started in a monorepo on boxes.dev
+- Agent instructions per project (**Edit > Agent instructions**, or `bb sidebar board instructions`): a thread that works a board's cards is told to move its card to the start column (In Progress) as soon as it begins and to keep it current, plus that board's own workflow text. On by default for Linear-linked boards; it reaches threads in the board's project, in the project its card threads start in, and in any project whose threads have linked its cards
 - `bb sidebar board move-link <from> <to>` moves a Linear link, with its cards and their thread links, to another project
 - Blocked-by, sub-item, and duplicate relations on cards; a blocked card sits directly under the card that blocks it, and duplicates fold into their main card
 - A card cannot move to a Done (completed) column while any of its sub-items is not Done or Canceled, whether the move comes from dragging, the CLI, or an agent tool. The refusal lists each open sub-item with its column and thread; when someone other than the card's own thread tried the move, that thread is told once per set of open sub-items. Moving to Canceled is never blocked, and a parent Linear already has as Done is left alone
@@ -44,7 +45,7 @@ A stable thread list for [bb](https://github.com/get-bb/bb). Threads stay where 
 - Pinned projects first: with several projects on the board, every column lists the cards of the projects pinned above the list first, in pin order, then the rest
 - Pinned cards: a thread's card shares the thread's sidebar pin and order, and shows at the top of its column whatever the filters; **Pin card** on a card without a thread pins it on the board, saved per browser
 - A card linked to a thread shares its title: linking names the thread after the Linear issue, and renaming either side renames the other (and the Linear issue)
-- `bb sidebar board list | show | create | move | block | unblock | parent | duplicate | link | linear | sync` and `board_*` agent tools, so agents can move their own card, block it on another, or file sub-items
+- `bb sidebar board list | show | create | move | block | unblock | parent | duplicate | link | linear | instructions | sync` and `board_*` agent tools, so agents can move their own card, block it on another, or file sub-items
 - `bb sidebar settle` from a working thread (an agent settling itself) settles it when the turn ends
 - A machine-wait status on cards and rows while a thread's devbox is paused or resuming, and **Stuck** when queued messages stop starting
 

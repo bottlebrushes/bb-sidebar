@@ -4,6 +4,7 @@ import { toast } from "../../lib/toast";
 import { Icon } from "../../components/Icon";
 import type { BoardColumn, BoardProject, boardRpcContract } from "../contract";
 import { COLUMN_CATEGORIES, type ColumnCategory } from "../model";
+import { AgentInstructionsEditor } from "./AgentInstructionsEditor";
 import { CardThreadDefaultsEditor } from "./CardThreadDefaultsEditor";
 import { buttonClass, primaryClass, selectClass } from "./settings-classes";
 import { ShippedColumnsEditor } from "./ShippedColumnsEditor";
@@ -230,6 +231,7 @@ function ProjectBoardRow({
             <ColumnEditor projectId={projectId} columns={columns} onDone={() => setEditing(false)} />
           )}
           <CardThreadDefaultsEditor projectId={projectId} boardProject={boardProject} />
+          <AgentInstructionsEditor projectId={projectId} boardProject={boardProject} />
         </>
       ) : link ? (
         <p className="mt-1 text-xs text-muted-foreground">
