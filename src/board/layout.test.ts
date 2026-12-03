@@ -169,6 +169,36 @@ describe("buildLayout", () => {
     expect(columns.map((entry) => entry.name)).not.toContain("Doing");
   });
 
+  it("reads the merged view in the order saved on this device, new columns after the saved one before them", () => {
+    const layout = (projectId: string | null, columnOrder: string[]) =>
+      buildLayout({
+        snapshot: snapshot({
+          columns: [...localColumns("loc"), column("lin", "Todo", "unstarted", 0), column("lin", "QA", "started", 1)],
+          cards: [card("one", "loc:Todo", 1), card("two", "lin:QA", 1)],
+        }),
+        threads: [],
+        projectId,
+        projectNames: { loc: "Local", lin: "Traxy" },
+        isSettled: () => false,
+        now: 2_000,
+        columnOrder,
+      });
+    // Derived order: Todo (shared), then Backlog*, In Progress*, QA*, Done*. "gone" is out of view.
+    expect(layout(null, ["done", "gone", "todo", "backlog"]).columns.map((entry) => entry.name)).toEqual([
+      "Done",
+      "Todo",
+      "Backlog",
+      "In Progress",
+      "QA",
+    ]);
+    expect(layout("loc", ["done", "todo"]).columns.map((entry) => entry.name)).toEqual([
+      "Backlog",
+      "Todo",
+      "In Progress",
+      "Done",
+    ]);
+  });
+
   it("shows threads without a card in progress, recently settled ones as done, and no child threads", () => {
     const { columns } = buildLayout({
       snapshot: snapshot({
@@ -276,6 +306,7 @@ describe("buildLayout", () => {
     expect(copy.duplicateOf?.id).toBe("main");
     expect(alone.columns.map((entry) => entry.name)).not.toContain("Todo");
     expect(alone.columnOptions.find((option) => option.name === "Todo")).toEqual({
+      key: "p:Todo",
       name: "Todo",
       hidden: true,
       count: 1,
@@ -640,7 +671,12 @@ describe("pinned cards", () => {
     ]);
     // A hidden column still shows its pinned cards, and counts every card.
     expect(cardsIn("Done")).toEqual(["aDonePinned0"]);
-    expect(columnOptions.find((option) => option.name === "Done")).toEqual({ name: "Done", hidden: true, count: 2 });
+    expect(columnOptions.find((option) => option.name === "Done")).toEqual({
+      key: "done",
+      name: "Done",
+      hidden: true,
+      count: 2,
+    });
     // Still marked blocked, though drawn above its blocker.
     const aPinned = columns.flatMap((column) => column.cards).find((entry) => entry.card.id === "aPinned")!;
     expect(aPinned.blockers.map((blocker) => blocker.id)).toEqual(["a1"]);

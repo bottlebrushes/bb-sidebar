@@ -33,9 +33,10 @@ export const isSort = (value: unknown): value is CardSort =>
 const isStringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
-/** The board's assignee, Linear project, and column filters, sort, and card pins, saved per browser. */
+/** The board's assignee, Linear project, and column filters, sort, card pins, and merged column order, saved per browser. */
 export function useBoardFilters() {
-  const { boardAssignee, boardLinearProject, boardHiddenColumns, boardSort, boardPinnedCards } = STORAGE_KEYS;
+  const { boardAssignee, boardLinearProject, boardHiddenColumns, boardSort, boardPinnedCards, boardColumnOrder } =
+    STORAGE_KEYS;
   const [assignee, setAssigneeState] = useState<AssigneeFilter>(() => read(boardAssignee.key, "me", isString));
   const [linearProject, setLinearProjectState] = useState<LinearProjectFilter>(() =>
     read(boardLinearProject.key, "all", isString),
@@ -82,6 +83,16 @@ export function useBoardFilters() {
     setHiddenState(new Set());
     write(boardHiddenColumns.key, []);
   }, [boardHiddenColumns.key]);
+  const [columnOrder, setColumnOrderState] = useState<readonly string[]>(() =>
+    read(boardColumnOrder.key, [], isStringList),
+  );
+  const setColumnOrder = useCallback(
+    (next: readonly string[]) => {
+      setColumnOrderState(next);
+      write(boardColumnOrder.key, next);
+    },
+    [boardColumnOrder.key],
+  );
   const [pinnedCards, setPinnedState] = useState<ReadonlySet<string>>(
     () => new Set(read(boardPinnedCards.key, [], isStringList)),
   );
@@ -124,6 +135,8 @@ export function useBoardFilters() {
     hiddenColumns,
     toggleColumn,
     showAllColumns,
+    columnOrder,
+    setColumnOrder,
     sort,
     setSort,
     pinnedCards,

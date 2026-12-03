@@ -33,6 +33,7 @@ A stable thread list for [bb](https://github.com/get-bb/bb). Threads stay where 
 - Sort under submenu on thread cards to file a thread under another project in the sidebar
 - A board: drag the sidebar past bb's usual maximum (460 px) and it turns into a Kanban board of every thread and card; shrink it back and the list returns. Double-click the resize handle to switch between the two
 - Board columns per project: local columns edited in **Settings > BB Sidebar > Board**, or a Linear team's workflow states with two-way sync (moves, new cards, titles, priorities, blockers, and sub-items go to Linear; Linear changes arrive within about 20 seconds)
+- Drag a column header to move the column: with one project on the board this reorders that project's columns (kept across Linear syncs); with several projects the merged order is saved per browser
 - Per-project card-thread defaults (**Edit > Card threads**, or `bb sidebar board card-threads`): the bb project and environment a card's thread starts in, e.g. Linear cards from `trace-frontend` started in a monorepo on boxes.dev
 - `bb sidebar board move-link <from> <to>` moves a Linear link, with its cards and their thread links, to another project
 - Blocked-by, sub-item, and duplicate relations on cards; a blocked card sits directly under the card that blocks it, and duplicates fold into their main card

@@ -5,6 +5,7 @@ import type { BoardCard, BoardColumn, BoardRelation, BoardSnapshot, ColumnCatego
 import { filterByProjects, threadDisplayTitle } from "../inbox";
 import { isThreadWorking } from "../lifecycle";
 import { sortPinnedThreads } from "../pinned-order";
+import { applyColumnOrder } from "./column-order";
 
 const CATEGORY_RANK: Record<ColumnCategory, number> = {
   backlog: 0,
@@ -106,6 +107,12 @@ interface LayoutInput {
    * matches the stored card the thread gets later.
    */
   pinnedCardIds?: ReadonlySet<string>;
+  /**
+   * The merged view's column order saved on this device, as lowercase column
+   * names. A column it does not name keeps its place after the named column
+   * that comes before it. Ignored for one project, whose order is stored.
+   */
+  columnOrder?: readonly string[];
 }
 
 /**
@@ -136,8 +143,8 @@ function priorityRank(priority: number): number {
 
 interface BoardLayout {
   columns: LayoutColumn[];
-  /** Every column in view, hidden ones included, for the column filter. */
-  columnOptions: Array<{ name: string; hidden: boolean; count: number }>;
+  /** Every column in view, hidden ones included, in board order: for the column filter and column moves. */
+  columnOptions: Array<{ key: string; name: string; hidden: boolean; count: number }>;
 }
 
 /** Days a settled thread stays on the board, like a finished Linear issue. */
@@ -270,7 +277,8 @@ export function orderColumn(
  * the merged view a column whose name every project in view has
  * (case-insensitive) is shared and comes first; the rest follow on the right.
  * Both groups read in Linear's category order, then by position, so the same
- * stage lines up across projects.
+ * stage lines up across projects, until the user drags columns into an order
+ * of their own (`columnOrder`).
  */
 export function buildLayout(input: LayoutInput): BoardLayout {
   const { snapshot, threads, projectId } = input;
@@ -451,7 +459,7 @@ export function buildLayout(input: LayoutInput): BoardLayout {
     Object.keys(group.columnIdByProject)
       .map((id) => input.projectNames[id] ?? id)
       .sort()[0] ?? "";
-  const ordered =
+  const derived =
     projectId !== null
       ? [...groups.values()]
       : [
@@ -463,8 +471,10 @@ export function buildLayout(input: LayoutInput): BoardLayout {
                 CATEGORY_RANK[a.category] - CATEGORY_RANK[b.category] || projectName(a).localeCompare(projectName(b)),
             ),
         ];
+  const ordered = projectId === null ? applyColumnOrder(derived, input.columnOrder ?? []) : derived;
   const isHidden = (group: LayoutColumn) => hidden.has(group.name.trim().toLowerCase());
   const columnOptions = ordered.map((group) => ({
+    key: group.key,
     name: group.name,
     hidden: isHidden(group),
     count: group.cards.length,
