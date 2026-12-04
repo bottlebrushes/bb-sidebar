@@ -17,6 +17,7 @@ import {
   type ColumnCategory,
 } from "../contract";
 import { type CardChip, createCardChip } from "./card-chip";
+import { type CardEdits, createCardEdits } from "./card-edits";
 import { createCardNotices } from "./card-notices";
 import { checkDoneMove, type ChildCardState } from "./done-guard";
 import {
@@ -136,6 +137,8 @@ export interface BoardHandlers {
   syncNow(input: { projectId?: string }): Promise<{ ok: boolean }>;
   chipCard: CardChip["chipCard"];
   chipCandidates: CardChip["chipCandidates"];
+  cardOptions: CardEdits["cardOptions"];
+  setAssignee: CardEdits["setAssignee"];
 }
 
 export function createBoardServer(bb: BbPluginApi, db: Database.Database): BoardServer {
@@ -175,6 +178,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     apiKey,
     viewerId: async () => (await linearViewer())?.id ?? null,
   });
+  const edits = createCardEdits(store, linear, publish);
   async function projectIds(): Promise<string[]> {
     return (await bb.sdk.projects.list({ includePersonal: true })).map((project) => project.id);
   }
@@ -843,6 +847,8 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     },
     chipCard: chip.chipCard,
     chipCandidates: chip.chipCandidates,
+    cardOptions: edits.cardOptions,
+    setAssignee: edits.setAssignee,
   };
 
   bb.background.service("board-linear-sync", {

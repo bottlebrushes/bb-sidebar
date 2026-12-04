@@ -2,13 +2,16 @@
 // card view and its explorer rows.
 import { Markdown } from "@get-bb/plugin-sdk/app";
 import type { BoardCard, BoardColumn } from "../contract";
-import { StateIcon } from "./linear-glyphs";
+import { cn } from "../../lib/utils";
+import { PRIORITY, StateIcon } from "./linear-glyphs";
 
 export const chipButtonClass =
   "inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
-export const chipPrimaryButtonClass = `${chipButtonClass} border-transparent bg-primary text-primary-foreground hover:bg-primary/90`;
-
-const PRIORITY_LABELS = ["", "Urgent", "High", "Medium", "Low"];
+export const chipPrimaryButtonClass = cn(
+  chipButtonClass,
+  "border-transparent bg-primary text-primary-foreground hover:bg-primary/90",
+);
+export const chipGhostButtonClass = cn(chipButtonClass, "border-transparent bg-transparent");
 
 // Linear attachments need the API key; the plugin's /linear-upload route adds it.
 const LINEAR_UPLOAD_URL = /https:\/\/uploads\.linear\.app\/[^\s)"'<>\]]+/gu;
@@ -22,7 +25,7 @@ export function CardMeta({ card, column }: { card: BoardCard; column: BoardColum
           {column.name}
         </span>
       ) : null}
-      {card.priority > 0 ? <span>{PRIORITY_LABELS[card.priority]}</span> : null}
+      {card.priority > 0 ? <span>{PRIORITY[card.priority]?.label}</span> : null}
       {card.linearProject ? <span>{card.linearProject.name}</span> : null}
       {card.assignee ? <span>{card.assignee.name}</span> : null}
     </div>

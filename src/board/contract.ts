@@ -159,6 +159,17 @@ const chipCardSchema = z.discriminatedUnion("status", [
 ]);
 export type ChipCard = z.infer<typeof chipCardSchema>;
 
+/** The card dialog's pickers: the project's columns, and the Linear team's people and the issue's labels. */
+const cardOptionsSchema = z
+  .object({
+    columns: z.array(boardColumnSchema),
+    /** Active members of the issue's team; empty for a card without an issue. */
+    assignees: z.array(boardAssigneeSchema),
+    labels: z.array(z.object({ name: z.string(), color: z.string() }).strict()),
+  })
+  .strict();
+export type CardOptions = z.infer<typeof cardOptionsSchema>;
+
 const id = z.string().trim().min(1);
 const title = z.string().trim().min(1).max(500);
 const description = z.string().max(50_000);
@@ -365,6 +376,16 @@ export const boardRpcContract = defineRpcContract({
         message: "Pass threadId or cardId",
       }),
     output: chipCardSchema,
+  },
+  /** What the card dialog's status, priority and assignee pickers offer, plus the issue's labels. */
+  cardOptions: {
+    input: z.object({ cardId: id }).strict(),
+    output: cardOptionsSchema,
+  },
+  /** Assign a Linear-backed card's issue to a team member, or unassign it with null. */
+  setAssignee: {
+    input: z.object({ cardId: id, assigneeId: id.nullable() }).strict(),
+    output: boardCardSchema,
   },
   /** Linear cards the chip can link a thread to, without descriptions, and the key's Linear user. */
   chipCandidates: {

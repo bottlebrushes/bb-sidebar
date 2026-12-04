@@ -1,12 +1,13 @@
 // The Linear card a chat works on, in its header. It reads the board, so the
 // chip and the board always show the same card. Clicking opens the card:
-// state, description, Open in Linear, and (for an existing chat) Change card
-// and Unlink. Without a card, where the project works from Linear, it reads
-// "No Linear card" and opens a picker of the board's Linear cards. A card page
-// (a chat not started yet) shows the same chip for its card.
+// status, priority and assignee (each editable), description, Open in Linear,
+// and (for an existing chat) Change card and Unlink. Without a card, where the
+// project works from Linear, it reads "No Linear card" and opens a picker of
+// the board's Linear cards. A card page (a chat not started yet) shows the
+// same chip for its card.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import { UrlLink, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import type { ThreadHeaderActionProps } from "../../bb-sdk";
 import { Icon } from "../../components/Icon";
 import { Tooltip } from "../../components/Tooltip";
@@ -14,8 +15,9 @@ import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
 import type { boardRpcContract, ChipCard } from "../contract";
 import { BOARD_CHANNEL, CARD_CHIP_CHANNEL } from "../model";
-import { CardDescription, CardMeta, chipButtonClass, chipPrimaryButtonClass } from "./card-details";
+import { CardDescription, chipButtonClass, chipGhostButtonClass, chipPrimaryButtonClass } from "./card-details";
 import { CardExplorer } from "./CardExplorer";
+import { CardProperties } from "./CardProperties";
 import { LinearLogo } from "./linear-glyphs";
 
 /** The chip's chat: an existing thread, or the card page of a chat about to start. */
@@ -68,9 +70,15 @@ function ChipDialog({ onClose, children }: { onClose(): void; children: ReactNod
         <Dialog.Content
           {...portalScope}
           aria-describedby={undefined}
-          className="fixed left-1/2 top-[10vh] z-50 box-border flex max-h-[80vh] w-[calc(100%_-_2rem)] max-w-2xl -translate-x-1/2 flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-lg outline-none"
+          className="fixed left-1/2 top-[10vh] z-50 box-border flex max-h-[80vh] w-[calc(100%_-_2rem)] max-w-2xl -translate-x-1/2 flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-popover p-6 text-popover-foreground shadow-lg outline-none"
         >
           {children}
+          <Dialog.Close
+            aria-label="Close"
+            className="absolute right-4 top-4 rounded-sm p-1 text-muted-foreground opacity-70 hover:bg-accent hover:text-foreground hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <Icon name="Close" className="size-4" aria-hidden />
+          </Dialog.Close>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -88,7 +96,6 @@ function CardView({
   onChange(): void;
 }) {
   const rpc = useRpc<typeof boardRpcContract>();
-  const navigate = useBbNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { card, column } = chip;
@@ -112,14 +119,14 @@ function CardView({
           {threadId ? " · linked to this chat" : " · the chat you start here will be linked to it"}
         </p>
         <Dialog.Title className="pr-6 text-base font-semibold leading-snug">{card.title}</Dialog.Title>
-        <CardMeta card={card} column={column} />
+        <CardProperties card={card} column={column} />
       </div>
       <CardDescription card={card} />
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
       <div className="flex flex-wrap justify-end gap-2">
         {threadId ? (
           <>
-            <button type="button" className={chipButtonClass} disabled={busy} onClick={() => void unlink()}>
+            <button type="button" className={chipGhostButtonClass} disabled={busy} onClick={() => void unlink()}>
               Unlink
             </button>
             <button type="button" className={chipButtonClass} onClick={onChange}>
@@ -128,10 +135,11 @@ function CardView({
           </>
         ) : null}
         {card.linear ? (
-          <button type="button" className={chipPrimaryButtonClass} onClick={() => navigate.openUrl(card.linear!.url)}>
+          // A link, so Cmd/Ctrl-click opens Linear in a browser tab; a plain click follows bb's link preference.
+          <UrlLink href={card.linear.url} className={chipPrimaryButtonClass}>
             <Icon name="ExternalLink" className="size-3.5" aria-hidden />
             Open in Linear
-          </button>
+          </UrlLink>
         ) : null}
       </div>
     </>

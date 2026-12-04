@@ -1,7 +1,7 @@
 // The header chip's card picker: the board's Linear cards, grouped by state,
 // to link to (or move to) this chat. Mine-only and open-only by default.
 import { useEffect, useMemo, useState } from "react";
-import { useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
+import { UrlLink, useRpc } from "@get-bb/plugin-sdk/app";
 import { Icon } from "../../components/Icon";
 import { cn } from "../../lib/utils";
 import type { BoardCard, BoardColumn, boardRpcContract } from "../contract";
@@ -41,7 +41,6 @@ function CardPreview({
   onLinked(): void;
 }) {
   const rpc = useRpc<typeof boardRpcContract>();
-  const navigate = useBbNavigate();
   const [full, setFull] = useState<BoardCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,10 +75,10 @@ function CardPreview({
       {full ? <CardDescription card={full} /> : <p className="text-sm text-muted-foreground">Loading…</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {card.linear ? (
-          <button type="button" className={chipButtonClass} onClick={() => navigate.openUrl(card.linear!.url)}>
+          <UrlLink href={card.linear.url} className={chipButtonClass}>
             <Icon name="ExternalLink" className="size-3.5" aria-hidden />
             Open in Linear
-          </button>
+          </UrlLink>
         ) : null}
         <button type="button" className={chipPrimaryButtonClass} disabled={busy || linked} onClick={() => void link()}>
           {linked

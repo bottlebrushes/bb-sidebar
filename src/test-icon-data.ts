@@ -9,6 +9,7 @@ export { default as ArrowUp01Icon } from "@hugeicons/core-free-icons/ArrowUp01Ic
 export { default as ArrowUpDownIcon } from "@hugeicons/core-free-icons/ArrowUpDownIcon";
 export { default as BrushCleaningIcon } from "@hugeicons/core-free-icons/BrushCleaningIcon";
 export { default as Calendar03Icon } from "@hugeicons/core-free-icons/Calendar03Icon";
+export { default as Cancel01Icon } from "@hugeicons/core-free-icons/Cancel01Icon";
 export { default as CancelCircleIcon } from "@hugeicons/core-free-icons/CancelCircleIcon";
 export { default as Car05Icon } from "@hugeicons/core-free-icons/Car05Icon";
 export { default as CheckListIcon } from "@hugeicons/core-free-icons/CheckListIcon";

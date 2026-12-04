@@ -16,6 +16,7 @@ import { useThreadIndicator } from "../../RuntimeOverlays";
 import { useWorkingForDisplay } from "../../StatusSlot";
 import type { LayoutCard } from "../layout";
 import { SubCardBadge, SubCardList, type SubCardLookup } from "./SubCardList";
+import { personInitials, PriorityMark } from "./linear-glyphs";
 
 export type CardAction =
   | { kind: "open" }
@@ -34,39 +35,8 @@ export type CardAction =
   | { kind: "linear" }
   | { kind: "delete" };
 
-const PRIORITY: Record<number, { label: string; bars: number; className: string }> = {
-  1: { label: "Urgent", bars: 3, className: "text-red-500" },
-  2: { label: "High", bars: 3, className: "text-orange-500" },
-  3: { label: "Medium", bars: 2, className: "text-muted-foreground" },
-  4: { label: "Low", bars: 1, className: "text-muted-foreground" },
-};
-
 function cardLabel(card: BoardCard): string {
   return card.linear ? `${card.linear.identifier} ${card.title}` : card.title;
-}
-
-function PriorityMark({ priority }: { priority: number }) {
-  const spec = PRIORITY[priority];
-  if (!spec) return null;
-  return (
-    <span
-      title={`${spec.label} priority`}
-      aria-label={`${spec.label} priority`}
-      className={cn("inline-flex h-3 items-end gap-px", spec.className)}
-    >
-      {priority === 1 ? (
-        <span className="rounded-sm bg-red-500 px-0.5 text-[9px] font-bold leading-3 text-white">!</span>
-      ) : (
-        [1, 2, 3].map((bar) => (
-          <span
-            key={bar}
-            className={cn("w-[3px] rounded-[1px] bg-current", bar > spec.bars && "opacity-25")}
-            style={{ height: `${bar * 3 + 2}px` }}
-          />
-        ))
-      )}
-    </span>
-  );
 }
 
 export function BoardCardView({
@@ -129,12 +99,7 @@ export function BoardCardView({
     (childrenExpanded ||
       collapsedChildThreads(childThreads, childrenByParent, activeThreadId, showRunningChildrenWhenCollapsed, isWorking)
         .length > 0);
-  const initials = card.assignee?.name
-    .split(/[\s@.]+/u)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]!.toUpperCase())
-    .join("");
+  const initials = card.assignee ? personInitials(card.assignee.name) : "";
   const blocked = blockers.length > 0;
   const indicator = useThreadIndicator(thread);
 

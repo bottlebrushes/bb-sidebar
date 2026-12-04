@@ -1,4 +1,5 @@
-// Linear's marks for the header chip: its logo and its workflow-state glyph.
+// Linear's marks for the board and the header chip: its logo, its
+// workflow-state glyph, its priority bars, and a person's initials.
 import type { BoardColumn } from "../contract";
 import { cn } from "../../lib/utils";
 import { CATEGORY_DOT } from "./SubCardList";
@@ -50,4 +51,46 @@ export function StateIcon({ column }: { column: BoardColumn }) {
       {category === "started" ? <path d="M7 3.5A3.5 3.5 0 0 1 7 10.5Z" fill={color} /> : null}
     </svg>
   );
+}
+
+export const PRIORITY: Record<number, { label: string; bars: number; className: string }> = {
+  1: { label: "Urgent", bars: 3, className: "text-red-500" },
+  2: { label: "High", bars: 3, className: "text-orange-500" },
+  3: { label: "Medium", bars: 2, className: "text-muted-foreground" },
+  4: { label: "Low", bars: 1, className: "text-muted-foreground" },
+};
+
+/** Linear's priority bars (urgent is a red "!"); nothing for no priority. */
+export function PriorityMark({ priority }: { priority: number }) {
+  const spec = PRIORITY[priority];
+  if (!spec) return null;
+  return (
+    <span
+      title={`${spec.label} priority`}
+      aria-label={`${spec.label} priority`}
+      className={cn("inline-flex h-3 items-end gap-px", spec.className)}
+    >
+      {priority === 1 ? (
+        <span className="rounded-sm bg-red-500 px-0.5 text-[9px] font-bold leading-3 text-white">!</span>
+      ) : (
+        [1, 2, 3].map((bar) => (
+          <span
+            key={bar}
+            className={cn("w-[3px] rounded-[1px] bg-current", bar > spec.bars && "opacity-25")}
+            style={{ height: `${bar * 3 + 2}px` }}
+          />
+        ))
+      )}
+    </span>
+  );
+}
+
+/** Up to two initials of a Linear user's name (or email). */
+export function personInitials(name: string): string {
+  return name
+    .split(/[\s@.]+/u)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]!.toUpperCase())
+    .join("");
 }
