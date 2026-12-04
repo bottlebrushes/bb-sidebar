@@ -124,7 +124,9 @@ export type BoardProject = z.infer<typeof boardProjectSchema>;
  * (card-waits.ts). `you`: it needs the user (a question, a failed turn, or the
  * agent said so). `scheduled`: a queued or scheduled message wakes it at
  * `wakesAt`. `event`: the agent said an outside event wakes it. `stalled`:
- * nothing will wake it. A running thread has none.
+ * nothing will wake it. A running thread has none. `waitingSince`: when a
+ * scheduled or event wait began, kept across re-judgements until the thread
+ * runs again; null for the other kinds.
  */
 const cardWaitSchema = z
   .object({
@@ -133,6 +135,7 @@ const cardWaitSchema = z
     reason: z.string().nullable(),
     wakesAt: z.number().nullable(),
     judgedAt: z.number(),
+    waitingSince: z.number().nullable(),
   })
   .strict();
 export type CardWait = z.infer<typeof cardWaitSchema>;

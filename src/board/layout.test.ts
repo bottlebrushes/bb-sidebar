@@ -589,35 +589,48 @@ describe("priority sort", () => {
     expect(ids(columns.find((column) => column.name === "In Progress")!.cards)).toEqual(["idle", "handled"]);
   });
 
-  it("sorts an idle thread that something will wake with the running ones", () => {
+  it("sorts an idle thread that something will wake with the running ones, until it has waited 48 hours", () => {
     const idle = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 };
+    const hour = 3_600_000;
+    const now = 100 * hour;
+    const wait = (threadId: string, kind: "scheduled" | "event" | "stalled", hoursAgo: number | null) => ({
+      threadId,
+      kind,
+      reason: null,
+      wakesAt: null,
+      judgedAt: now,
+      waitingSince: hoursAgo === null ? null : now - hoursAgo * hour,
+    });
     const { columns } = buildLayout({
       snapshot: snapshot({
         columns: localColumns("p"),
         cards: [
           card("scheduled", "p:In Progress", 1, { priority: 1, threadId: "t_scheduled" }),
-          card("watched", "p:In Progress", 2, { priority: 2, threadId: "t_watched" }),
-          card("stalled", "p:In Progress", 3, { priority: 4, threadId: "t_stalled" }),
+          card("late", "p:In Progress", 2, { priority: 2, threadId: "t_late" }),
+          card("overdue", "p:In Progress", 3, { priority: 3, threadId: "t_overdue" }),
+          card("stalled", "p:In Progress", 4, { priority: 4, threadId: "t_stalled" }),
         ],
         waits: [
-          { threadId: "t_scheduled", kind: "scheduled", reason: null, wakesAt: 5_000, judgedAt: 1_000 },
-          { threadId: "t_watched", kind: "event", reason: "PR watch", wakesAt: null, judgedAt: 1_000 },
-          { threadId: "t_stalled", kind: "stalled", reason: null, wakesAt: null, judgedAt: 1_000 },
+          wait("t_scheduled", "scheduled", 1),
+          wait("t_late", "event", 30),
+          wait("t_overdue", "event", 49),
+          wait("t_stalled", "stalled", null),
         ],
       }),
-      threads: ["t_scheduled", "t_watched", "t_stalled"].map((id) =>
+      threads: ["t_scheduled", "t_late", "t_overdue", "t_stalled"].map((id) =>
         thread(id, "p", { indicator: "none", isUnread: false, activity: idle }),
       ),
       projectId: "p",
       projectNames: {},
       isSettled: () => false,
-      now: 2_000,
+      now,
       sort: "priority-unread",
     });
     expect(ids(columns.find((column) => column.name === "In Progress")!.cards)).toEqual([
+      "overdue",
       "stalled",
       "scheduled",
-      "watched",
+      "late",
     ]);
   });
 });

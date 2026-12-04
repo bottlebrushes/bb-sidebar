@@ -122,4 +122,6 @@ export const BOARD_MIGRATIONS = [
      reason     TEXT NOT NULL,
      PRIMARY KEY (source, thread_id)
    )`,
+  // When a card thread started waiting on something else (card-waits.ts), so a long wait shows its age.
+  `ALTER TABLE board_thread_waits ADD COLUMN waiting_since INTEGER`,
 ];

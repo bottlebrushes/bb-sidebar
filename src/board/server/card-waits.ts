@@ -15,6 +15,7 @@
 import type Database from "better-sqlite3";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { CardWait } from "../contract";
+import { waitAge } from "../model";
 import { instructionsEnabled } from "./agent-instructions";
 import type { BoardStore, CardRow, ColumnRow } from "./store";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -31,6 +32,7 @@ interface WaitRow {
   judged_at: number | null;
   nudged_column_id: string | null;
   nudged_at: number | null;
+  waiting_since: number | null;
 }
 
 /** One nudge per card per column in this window, so an agent that ignores it is not woken in a loop. */
@@ -91,11 +93,20 @@ export function createCardWaits(
     db.prepare("UPDATE board_thread_waits SET turn_started_at = ? WHERE thread_id = ?").run(now(), threadId);
   }
 
+  /**
+   * Store a verdict. `waiting_since` marks when the thread started waiting on something else (scheduled or
+   * event): kept while it stays waiting across re-judgements, cleared by anything else, including a new turn.
+   */
   function setVerdict(threadId: string, kind: CardWait["kind"] | null, reason: string | null, wakesAt: number | null) {
     ensure(threadId);
+    const at = now();
     db.prepare(
-      "UPDATE board_thread_waits SET verdict = ?, verdict_reason = ?, wakes_at = ?, judged_at = ? WHERE thread_id = ?",
-    ).run(kind, reason, wakesAt, now(), threadId);
+      `UPDATE board_thread_waits SET
+         waiting_since = CASE WHEN :kind IN ('scheduled', 'event')
+           THEN COALESCE(CASE WHEN verdict IN ('scheduled', 'event') THEN waiting_since END, :at) END,
+         verdict = :kind, verdict_reason = :reason, wakes_at = :wakesAt, judged_at = :at
+       WHERE thread_id = :threadId`,
+    ).run({ kind, reason, wakesAt, at, threadId });
   }
 
   /** Judge an idle card thread; with `nudge`, tell a stalled one once per column. Returns the verdict. */
@@ -227,6 +238,7 @@ export function createCardWaits(
         reason: entry.verdict_reason,
         wakesAt: entry.wakes_at,
         judgedAt: entry.judged_at ?? 0,
+        waitingSince: entry.waiting_since,
       }),
     );
   }
@@ -240,12 +252,15 @@ export function createCardWaits(
         if (!card || (projectId !== null && card.project_id !== projectId)) return [];
         const label = { you: "needs you", stalled: "stalled", scheduled: "scheduled", event: "waiting" }[wait.kind];
         const wakes = wait.wakesAt === null ? "" : ` wakes ${new Date(wait.wakesAt).toISOString()}`;
+        const hours = wait.waitingSince === null ? 0 : Math.floor((now() - wait.waitingSince) / 3_600_000);
+        const waited =
+          wait.waitingSince === null ? "" : ` for ${hours}h${waitAge(wait, now()) === "overdue" ? " (overdue)" : ""}`;
         const reason = wait.reason ? `: ${wait.reason}` : "";
         const column = store.column(card.column_id).name;
         return [
           {
             rank: order[wait.kind],
-            text: `${card.linear_identifier ?? card.id} [${column}] ${label}${wakes}${reason} thread=${wait.threadId}`,
+            text: `${card.linear_identifier ?? card.id} [${column}] ${label}${waited}${wakes}${reason} thread=${wait.threadId}`,
           },
         ];
       })

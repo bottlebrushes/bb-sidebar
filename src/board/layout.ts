@@ -6,6 +6,7 @@ import { filterByProjects, threadDisplayTitle } from "../inbox";
 import { isThreadWorking } from "../lifecycle";
 import { sortPinnedThreads } from "../pinned-order";
 import { applyColumnOrder } from "./column-order";
+import { waitAge } from "./model";
 
 const CATEGORY_RANK: Record<ColumnCategory, number> = {
   backlog: 0,
@@ -421,9 +422,14 @@ export function buildLayout(input: LayoutInput): BoardLayout {
     return order < threadPinOrder.size ? order : order + projectRank;
   };
   // A thread something else will wake (a scheduled message, a PR watch, a child thread) is carrying on by
-  // itself, so it sorts with the running ones.
+  // itself, so it sorts with the running ones; one waiting past 48 hours needs the user and goes on top.
   const waitingThreadIds = new Set(
-    snapshot.waits.filter((wait) => wait.kind === "scheduled" || wait.kind === "event").map((wait) => wait.threadId),
+    snapshot.waits
+      .filter((wait) => {
+        const age = waitAge(wait, input.now);
+        return age === "waiting" || age === "late";
+      })
+      .map((wait) => wait.threadId),
   );
   for (const [group, cards] of cardsByGroup) {
     // Top group under "priority-unread": every card that is not running.

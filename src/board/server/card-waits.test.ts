@@ -126,7 +126,7 @@ describe("what a card's idle thread waits on", () => {
     expect(sent).toEqual([]);
   });
 
-  it("holds an outside service's watch across turns until the service replaces it", async () => {
+  it("holds an outside service's watch across turns until the service replaces it, timing the wait", async () => {
     const { harness, turnStarts, turnEnds, wait, sent } = await setup();
     const watches = (entries: unknown[]) =>
       harness.behavior.runCli(["board", "watches", "pr-watch", JSON.stringify(entries)], {});
@@ -134,14 +134,21 @@ describe("what a card's idle thread waits on", () => {
     await vi.waitFor(async () =>
       expect(await wait()).toMatchObject({ kind: "event", reason: "PR traxy#366: CI, review, merge" }),
     );
+    const since = (await wait())!.waitingSince!;
+    // Re-judging while it still waits keeps when the wait began.
+    await watches([{ threadId: THREAD, reason: "PR traxy#366: auto-merge on" }]);
+    await vi.waitFor(async () => expect((await wait())?.reason).toBe("PR traxy#366: auto-merge on"));
+    expect((await wait())?.waitingSince).toBe(since);
+    // A turn in between starts a new wait.
     await turnStarts();
     await turnEnds();
     await vi.waitFor(async () => expect((await wait())?.kind).toBe("event"));
+    expect((await wait())!.waitingSince!).toBeGreaterThan(since);
     expect(sent).toEqual([]);
 
     // The PR merged: the watcher drops it, and the thread has nothing left to wake it.
     await watches([]);
-    await vi.waitFor(async () => expect((await wait())?.kind).toBe("stalled"));
+    await vi.waitFor(async () => expect(await wait()).toMatchObject({ kind: "stalled", waitingSince: null }));
   });
 
   it("shows a scheduled wake, an outside event, a pending question and a failed turn", async () => {
