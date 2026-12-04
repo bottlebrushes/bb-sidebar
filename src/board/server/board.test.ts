@@ -6,6 +6,7 @@ import type { BoardCard, BoardSnapshot } from "../contract";
 import { identifierFromBranch, statesToColumns, type LinearIssue } from "./linear";
 import { BOARD_MIGRATIONS, BoardStore, positionBefore } from "./store";
 import { applyIssues } from "./sync";
+import { fakeBbCli } from "./test-fake-bb-cli";
 
 function memoryStore(now = () => 1_000_000) {
   const db = new Database(":memory:");
@@ -342,7 +343,13 @@ describe("board RPC and agent tools", () => {
 
   type LinearCall = { query: string; variables: Record<string, unknown> };
 
-  async function load(options: { linear?: (call: LinearCall) => unknown; threads?: Record<string, unknown> } = {}) {
+  async function load(
+    options: {
+      linear?: (call: LinearCall) => unknown;
+      threads?: Record<string, unknown>;
+      sdk?: Record<string, unknown>;
+    } = {},
+  ) {
     const calls: LinearCall[] = [];
     vi.stubGlobal(
       "fetch",
@@ -377,6 +384,7 @@ describe("board RPC and agent tools", () => {
           get: async ({ threadId }) => makeThreadResponse({ id: threadId, projectId: "p", title: "Fix login" }),
           ...options.threads,
         },
+        ...options.sdk,
       },
     });
     await plugin(bb);
@@ -530,6 +538,8 @@ describe("board RPC and agent tools", () => {
     let threadStatus: "active" | "idle" = "active";
     const send = vi.fn(async () => ({ ok: true, delivery: "queued" as const }));
     const archive = vi.fn(async () => ({ ok: true }));
+    const cli = fakeBbCli();
+    disposers.push(async () => cli.dispose());
     const { harness, board } = await load({
       threads: {
         get: async ({ threadId }: { threadId: string }) =>
@@ -540,6 +550,26 @@ describe("board RPC and agent tools", () => {
           }),
         send,
         archive,
+        // The queued notices have run in the turn that just ended.
+        queuedMessages: { list: async () => [] },
+        events: {
+          list: async ({ threadId }: { threadId: string }) =>
+            [
+              {
+                id: "evt_1",
+                scope: "thread",
+                threadId,
+                seq: 1,
+                createdAt: Date.now(),
+                type: "turn/started",
+                data: { threadId, providerThreadId: "prov" },
+              },
+            ] as never,
+        },
+      },
+      sdk: {
+        terminals: { list: async () => ({ sessions: [] }) },
+        system: { experimental_cliCommand: cli.stub },
       },
       linear: ({ query, variables }) => {
         const input = variables.input;
@@ -601,7 +631,7 @@ describe("board RPC and agent tools", () => {
       expect.objectContaining({
         threadId: "thr_ship",
         input: expect.arrayContaining([
-          expect.objectContaining({ text: expect.stringContaining("shipped. This thread is archived now.") }),
+          expect.objectContaining({ text: expect.stringContaining("shipped. You will be archived once you have no") }),
         ]),
       }),
     );

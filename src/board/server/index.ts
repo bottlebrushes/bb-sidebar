@@ -32,6 +32,7 @@ import {
   identifierFromBranch,
   updateIssue,
 } from "./linear";
+import type { BoardThread } from "./pending-work";
 import { BoardError, BoardStore, type CardRow, type ColumnRow } from "./store";
 import { syncLinkedProject } from "./sync";
 
@@ -129,6 +130,12 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
         "Personal API key used by the board to sync projects linked to Linear (Linear → Settings → Security & access).",
       secret: true,
     },
+    prWatchDbPath: {
+      type: "string",
+      label: "pr-watch database",
+      description:
+        "Path on the bb server to the Traxy pr-watch SQLite file. A shipped card's thread is not archived while it has an active subscription there. Unset: not checked.",
+    },
   });
   const apiKey = async () => {
     const value = (await settings.get()).linearApiKey;
@@ -136,7 +143,10 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
   };
   const linear = createLinearClient(apiKey);
   const store = new BoardStore(db);
-  const notices = createCardNotices(bb, store, linear);
+  const notices = createCardNotices(bb, store, linear, async () => {
+    const value = (await settings.get()).prWatchDbPath;
+    return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+  });
   let viewer: { id: string; name: string } | null = null;
   /** The key's Linear user, fetched once; null while unknown or without a key. */
   async function linearViewer(): Promise<{ id: string; name: string } | null> {
@@ -775,19 +785,23 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
       bb.log.warn(`board link for ${thread.id} failed: ${error instanceof Error ? error.message : String(error)}`);
     });
   });
-  // A deferred shipped archive runs as soon as the thread reports idle.
-  bb.events.on("thread.idle", ({ thread }) => {
+  // A deferred shipped archive is re-checked as soon as the thread reports
+  // idle or a queued message is removed undispatched. A dispatched message is
+  // not a cue: its turn has yet to start, and the idle after it re-checks.
+  function recheckShippedArchive(threadId: string, thread?: BoardThread) {
     void (async () => {
-      const card = store.cardByThread(thread.id);
+      const card = store.cardByThread(threadId);
       if (!card) return;
       const column = store.column(card.column_id);
       if (store.isShipped(card.project_id, column)) await notices.archiveShippedCard(card, thread);
     })().catch((error: unknown) => {
       bb.log.warn(
-        `archiving shipped card for ${thread.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+        `archiving shipped card for ${threadId} failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     });
-  });
+  }
+  bb.events.on("thread.idle", ({ thread }) => recheckShippedArchive(thread.id, thread));
+  bb.events.on("message.cancelled", ({ entry }) => recheckShippedArchive(entry.threadId));
 
   // One sync per project at a time: an older Linear read applied after a newer
   // one would put cards back in columns Linear has left.

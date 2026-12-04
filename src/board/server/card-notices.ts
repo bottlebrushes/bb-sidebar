@@ -4,32 +4,26 @@
 // A notice to a working thread queues behind its turn, and bb can hold a
 // queued message for days: a manual stop pauses the queue, and an archived
 // thread or an offline host never drains it. Delivered that late, a notice
-// states a column the card left long ago ("moved from QA to Done", "shipped.
-// This thread is archived now."). So the board withdraws its still-queued
-// notices to a thread when the card moves again, when the thread is archived,
-// and when the card leaves the thread. A move into a shipped column is
-// announced, and the thread archived, only after Linear confirms the issue is
-// in a shipped state right then.
+// states a column the card left long ago ("moved from QA to Done"). So the
+// board withdraws its still-queued notices to a thread when the card moves
+// again, when the thread is archived, and when the card leaves the thread. A
+// move into a shipped column is announced, and the thread archived, only after
+// Linear confirms the issue is in a shipped state right then; the archive also
+// waits until the thread has no pending work (`pending-work.ts`).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { fetchIssueStateId, type LinearClient } from "./linear";
+import { type BoardThread, createPendingWork, isBoardNotice, shippedNotice } from "./pending-work";
 import type { BoardStore, CardRow, ColumnRow } from "./store";
-
-/** How every board notice to a thread starts; only these are ever withdrawn. */
-const NOTICE_PREFIXES = ["[board] ", "[bb board] "];
-
-type BoardThread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
-
-const isThreadWorking = (thread: BoardThread) =>
-  thread.status === "active" ||
-  thread.status === "pending" ||
-  thread.status === "starting" ||
-  thread.status === "stopping" ||
-  ("hasPendingInteraction" in thread && thread.hasPendingInteraction) ||
-  !["idle", "error"].includes(thread.runtime.displayStatus);
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function createCardNotices(bb: BbPluginApi, store: BoardStore, linear: LinearClient) {
+export function createCardNotices(
+  bb: BbPluginApi,
+  store: BoardStore,
+  linear: LinearClient,
+  prWatchDbPath: () => Promise<string | null>,
+) {
+  const { pendingWork } = createPendingWork(bb, prWatchDbPath);
   /** Queue a notice behind the thread's running turn, or start a turn. */
   async function sendNotice(threadId: string, text: string) {
     await bb.sdk.threads.send({
@@ -43,10 +37,7 @@ export function createCardNotices(bb: BbPluginApi, store: BoardStore, linear: Li
   async function withdrawNotices(threadId: string) {
     try {
       for (const message of await bb.sdk.threads.queuedMessages.list({ threadId })) {
-        if (message.originPluginId !== bb.pluginId) continue;
-        const first = message.content[0];
-        const text = first?.type === "text" ? first.text : "";
-        if (!NOTICE_PREFIXES.some((prefix) => text.startsWith(prefix))) continue;
+        if (!isBoardNotice(bb.pluginId, message)) continue;
         try {
           await bb.sdk.threads.queuedMessages.delete({ threadId, queuedMessageId: message.id });
         } catch (error) {
@@ -76,8 +67,9 @@ export function createCardNotices(bb: BbPluginApi, store: BoardStore, linear: Li
   }
 
   /**
-   * Tell a shipped card's thread once, then archive it when it is not working
-   * (thread.idle retries). `confirmed` skips the Linear read the caller just made.
+   * Tell a shipped card's thread once, then archive it when it has no pending
+   * work (thread idle, a cancelled queued message and each full sync re-check).
+   * `confirmed` skips the Linear read the caller just made.
    */
   async function archiveShippedCard(card: CardRow, thread?: BoardThread, confirmed = false) {
     const threadId = card.thread_id;
@@ -97,15 +89,23 @@ export function createCardNotices(bb: BbPluginApi, store: BoardStore, linear: Li
     if (pending?.notified_at === null) {
       const column = store.column(card.column_id);
       const identifier = card.linear_identifier ?? card.id;
+      // Taken before sending: a notice to an idle thread starts its turn at once.
+      const sentAt = Date.now();
       try {
-        await sendNotice(threadId, `[board] ${identifier} is in ${column.name}: shipped. This thread is archived now.`);
-        store.markArchiveNotified(card.id);
+        await sendNotice(threadId, shippedNotice(identifier, column.name));
+        store.markArchiveNotified(card.id, sentAt);
       } catch (error) {
         bb.log.warn(`telling ${threadId} about shipped ${identifier} failed: ${errorText(error)}`);
       }
     }
+    if (store.pendingArchive(card.id)?.requested_at !== null) return;
     const latest = await bb.sdk.threads.get({ threadId }).catch(() => current);
-    if (isThreadWorking(latest)) return;
+    const reason = await pendingWork(latest, store.pendingArchive(card.id)?.notified_at ?? null);
+    if (reason) {
+      bb.log.debug(`archive of shipped thread ${threadId} waits for ${reason}`);
+      return;
+    }
+    // A read above may have outlasted another check that requested the archive.
     if (store.pendingArchive(card.id)?.requested_at !== null) return;
     try {
       await bb.sdk.threads.archive({ threadId });

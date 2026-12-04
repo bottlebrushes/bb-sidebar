@@ -420,8 +420,8 @@ export class BoardStore {
       .run(cardId, threadId);
   }
 
-  markArchiveNotified(cardId: string) {
-    this.db.prepare("UPDATE board_pending_archives SET notified_at = ? WHERE card_id = ?").run(this.now(), cardId);
+  markArchiveNotified(cardId: string, sentAt: number) {
+    this.db.prepare("UPDATE board_pending_archives SET notified_at = ? WHERE card_id = ?").run(sentAt, cardId);
   }
 
   markArchiveRequested(cardId: string) {
