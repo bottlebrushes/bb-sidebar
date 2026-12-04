@@ -19,6 +19,7 @@ import { ConfirmDialog, PickerDialog, TextDialog } from "./dialogs";
 import { useBoard } from "./useBoard";
 import { CARD_PAGE_PATH } from "./CardPage";
 import { ToolbarSelect } from "./ToolbarSelect";
+import { NewCardForm } from "./NewCardForm";
 import { useColumnMove } from "./useColumnMove";
 
 type Dialog = {
@@ -657,64 +658,6 @@ export function BoardView({
 
 function DropLine() {
   return <div aria-hidden="true" className="pointer-events-none my-0.5 h-0.5 rounded-full bg-primary" />;
-}
-
-function NewCardForm({
-  column,
-  projectNames,
-  draft,
-  onChange,
-  onCancel,
-  onSubmit,
-}: {
-  column: LayoutColumn;
-  projectNames: Readonly<Record<string, string>>;
-  draft: { key: string; projectId: string; title: string };
-  onChange(next: { key: string; projectId: string; title: string }): void;
-  onCancel(): void;
-  onSubmit(): Promise<void>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const projectIds = Object.keys(column.columnIdByProject);
-  return (
-    <form
-      className="mx-1.5 mb-1 flex flex-col gap-1 rounded-md border border-ring bg-background p-1.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!draft.title.trim() || busy) return;
-        setBusy(true);
-        onSubmit()
-          .catch(() => {})
-          .finally(() => setBusy(false));
-      }}
-    >
-      <input
-        autoFocus
-        aria-label="New card title"
-        placeholder="Card title"
-        value={draft.title}
-        disabled={busy}
-        onChange={(event) => onChange({ ...draft, title: event.target.value })}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel();
-        }}
-        className="w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
-      />
-      {projectIds.length > 1 ? (
-        <ToolbarSelect
-          aria-label="Project for the new card"
-          value={draft.projectId}
-          onChange={(event) => onChange({ ...draft, projectId: event.target.value })}
-        >
-          {projectIds.map((id) => (
-            <option key={id} value={id}>
-              {projectNames[id] ?? id}
-            </option>
-          ))}
-        </ToolbarSelect>
-      ) : null}
-    </form>
-  );
 }
 
 function BoardDialog({
