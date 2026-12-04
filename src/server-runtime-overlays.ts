@@ -26,7 +26,19 @@ export function createRuntimeOverlayLookup(bb: BbPluginApi) {
       if (page.length < pageSize) break;
     }
     const hosts: readonly HostLifecycleRow[] = await bb.sdk.hosts.list();
-    return { threads: threadStates(threads, Date.now(), queuedSince), hosts: pausedHosts(hosts) };
+    const now = Date.now();
+    // A queue of messages scheduled for later is a thread waiting on purpose; only read the queue when some
+    // stopped thread has one.
+    const scheduledOnly = new Set<string>();
+    if (threads.some((thread) => thread.queuedWork === "waiting")) {
+      const due = new Set<string>();
+      for (const message of await bb.sdk.threads.queue.list()) {
+        if (message.sendAt !== null && message.sendAt > now) scheduledOnly.add(message.threadId);
+        else due.add(message.threadId);
+      }
+      for (const threadId of due) scheduledOnly.delete(threadId);
+    }
+    return { threads: threadStates(threads, now, queuedSince, scheduledOnly), hosts: pausedHosts(hosts) };
   }
 
   return function getRuntimeOverlays(): Promise<RuntimeOverlaySnapshot> {

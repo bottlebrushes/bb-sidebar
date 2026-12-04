@@ -60,6 +60,7 @@ function snapshot(partial: Partial<BoardSnapshot>): BoardSnapshot {
     cards: [],
     relations: [],
     duplicates: [],
+    waits: [],
     linearConfigured: false,
     linearViewerId: null,
     ...partial,
@@ -586,6 +587,38 @@ describe("priority sort", () => {
       hiddenColumns: new Set(["backlog"]),
     });
     expect(ids(columns.find((column) => column.name === "In Progress")!.cards)).toEqual(["idle", "handled"]);
+  });
+
+  it("sorts an idle thread that something will wake with the running ones", () => {
+    const idle = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 };
+    const { columns } = buildLayout({
+      snapshot: snapshot({
+        columns: localColumns("p"),
+        cards: [
+          card("scheduled", "p:In Progress", 1, { priority: 1, threadId: "t_scheduled" }),
+          card("watched", "p:In Progress", 2, { priority: 2, threadId: "t_watched" }),
+          card("stalled", "p:In Progress", 3, { priority: 4, threadId: "t_stalled" }),
+        ],
+        waits: [
+          { threadId: "t_scheduled", kind: "scheduled", reason: null, wakesAt: 5_000, judgedAt: 1_000 },
+          { threadId: "t_watched", kind: "event", reason: "PR watch", wakesAt: null, judgedAt: 1_000 },
+          { threadId: "t_stalled", kind: "stalled", reason: null, wakesAt: null, judgedAt: 1_000 },
+        ],
+      }),
+      threads: ["t_scheduled", "t_watched", "t_stalled"].map((id) =>
+        thread(id, "p", { indicator: "none", isUnread: false, activity: idle }),
+      ),
+      projectId: "p",
+      projectNames: {},
+      isSettled: () => false,
+      now: 2_000,
+      sort: "priority-unread",
+    });
+    expect(ids(columns.find((column) => column.name === "In Progress")!.cards)).toEqual([
+      "stalled",
+      "scheduled",
+      "watched",
+    ]);
   });
 });
 

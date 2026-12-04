@@ -53,6 +53,15 @@ describe("threadStates", () => {
     expect(threadStates([row("t", "idle", "waiting")], STALL_AFTER_MS, since)[0]?.stalled).toBe(false);
     expect(threadStates([row("t", "idle", "waiting")], 2 * STALL_AFTER_MS, since)[0]?.stalled).toBe(true);
   });
+
+  it("does not report a queue of messages scheduled for later as stuck", () => {
+    const since = new Map<string, number>();
+    const threads = [row("later", "idle", "waiting"), row("failed", "idle", "failed")];
+    threadStates(threads, 0, since, new Set(["later", "failed"]));
+    expect(threadStates(threads, STALL_AFTER_MS, since, new Set(["later", "failed"]))).toEqual([
+      { threadId: "failed", kind: "queued", stalled: true, graceExpiresAt: null },
+    ]);
+  });
 });
 
 describe("pausedHosts", () => {

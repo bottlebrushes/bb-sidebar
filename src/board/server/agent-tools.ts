@@ -17,6 +17,7 @@ export function registerAgentTools(
     describeCard(card: CardRow): string;
     threadProjectId(threadId: string): Promise<string>;
     setCardLinearProjectByName(cardId: string, name: string): Promise<BoardCard>;
+    declareWait(threadId: string, kind: "user" | "event", reason: string): void;
   },
 ) {
   const {
@@ -28,6 +29,7 @@ export function registerAgentTools(
     describeCard,
     threadProjectId,
     setCardLinearProjectByName,
+    declareWait,
   } = deps;
   const cardRef = z
     .string()
@@ -259,6 +261,33 @@ export function registerAgentTools(
     },
   });
 
+  bb.agents.registerTool({
+    name: "board_set_waiting",
+    description:
+      "Say what your card waits on when this turn ends and the card is still open, so the board shows the user whether you need them or will carry on by yourself. Call it at the end of every such turn: it counts only for the turn it is made in. `user`: you need their answer, approval or action (say which in your reply too). `event`: something outside this thread will wake you (a PR watch, CI, a review, the merge queue, a release, an automation, a message you scheduled). Without it, or a scheduled message to this thread, the board marks the thread stalled and tells it so.",
+    parameters: z
+      .object({
+        on: z.enum(["user", "event"]),
+        reason: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .describe('What exactly, e.g. "approve the spec change on #512" or "CI on #366, then auto-merge"'),
+      })
+      .strict(),
+    async execute(input, ctx) {
+      try {
+        const card = store.cardByThread(ctx.threadId);
+        if (!card) throw new BoardError("This thread has no board card; link one with board_link_card first");
+        declareWait(ctx.threadId, input.on, input.reason);
+        return `Recorded: ${card.linear_identifier ?? card.id} waits on ${input.on === "user" ? "the user" : "an outside event"}: ${input.reason}`;
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  });
+
   bb.agents.configure(() => ({
     tools: [
       "board_list_cards",
@@ -267,6 +296,7 @@ export function registerAgentTools(
       "board_update_card",
       "board_set_relation",
       "board_link_card",
+      "board_set_waiting",
     ],
     skills: [],
   }));

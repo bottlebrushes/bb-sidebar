@@ -31,6 +31,7 @@ const snapshot: BoardSnapshot = {
   cards: [card("k1", "p1", "c1"), card("k2", "p2", "c2")],
   relations: [],
   duplicates: [],
+  waits: [],
   linearConfigured: false,
   linearViewerId: null,
 };

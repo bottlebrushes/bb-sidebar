@@ -7,7 +7,8 @@ import type Database from "better-sqlite3";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { BoardError, type BoardStore, type CardRow, type ProjectRow } from "./store";
 
-function enabled(board: ProjectRow): boolean {
+/** Whether the board talks to agents: its instructions, and the stalled-thread verdicts and nudges (card-waits.ts). */
+export function instructionsEnabled(board: ProjectRow): boolean {
   return board.agent_instructions_enabled === null
     ? board.linear_team_id !== null
     : board.agent_instructions_enabled === 1;
@@ -60,7 +61,7 @@ export function boardInstructions(
   input: { threadId: string; projectId: string },
 ): string | null {
   const card = input.threadId ? store.cardByThread(input.threadId) : undefined;
-  const boards = boardsFor(db, input.projectId, card).filter(enabled);
+  const boards = boardsFor(db, input.projectId, card).filter(instructionsEnabled);
   if (!boards.length) return null;
   const example = `${boards.find((board) => board.linear_team_key)?.linear_team_key ?? "TRA"}-123`;
   const own = card
@@ -74,6 +75,7 @@ export function boardInstructions(
       `- When you start working, move a card that is still in a backlog or todo column to its board's start column at once, before the work itself: board_update_card with \`column\`, or \`bb sidebar board move this "<column>"\`. Leave a card that is already further along where it is.`,
       "- Move the card again whenever the work changes state (blocked, in review, merged, released), following its board's workflow below. Move it to a shipped column only when the work is live.",
       '- Work you split off goes on its own card: board_create_card with parent "this".',
+      '- Never end a turn with your card open and nothing to wake you. Either close it (a shipped column, once the work is live and your checks are done), or make sure something wakes you (a PR watch, or a message you schedule: `bb thread tell "$BB_THREAD_ID" --send-at <time> "<what to check>"`) and record it with board_set_waiting { on: "event", reason }, or record board_set_waiting { on: "user", reason } when you need the user. The board shows the user which of these each thread is in, and marks a thread with none of them stalled.',
     ].join("\n"),
     ...boards.map((board) => describeBoard(store, board)),
   ].join("\n\n");

@@ -120,6 +120,24 @@ export const boardProjectSchema = z
 export type BoardProject = z.infer<typeof boardProjectSchema>;
 
 /**
+ * What an idle card thread is waiting on, judged at the end of its last turn
+ * (card-waits.ts). `you`: it needs the user (a question, a failed turn, or the
+ * agent said so). `scheduled`: a queued or scheduled message wakes it at
+ * `wakesAt`. `event`: the agent said an outside event wakes it. `stalled`:
+ * nothing will wake it. A running thread has none.
+ */
+const cardWaitSchema = z
+  .object({
+    threadId: z.string(),
+    kind: z.enum(["you", "scheduled", "event", "stalled"]),
+    reason: z.string().nullable(),
+    wakesAt: z.number().nullable(),
+    judgedAt: z.number(),
+  })
+  .strict();
+export type CardWait = z.infer<typeof cardWaitSchema>;
+
+/**
  * The whole board in one payload. `projects` holds a row for every bb project
  * that has board state (columns are created lazily: a project with no row uses
  * DEFAULT_LOCAL_COLUMNS once the server materialises it on first write, and
@@ -132,6 +150,7 @@ export const boardSnapshotSchema = z
     cards: z.array(boardCardSchema),
     relations: z.array(boardRelationSchema),
     duplicates: z.array(boardDuplicateSchema),
+    waits: z.array(cardWaitSchema),
     linearConfigured: z.boolean(),
     /** The Linear user the API key belongs to; null without a key. */
     linearViewerId: z.string().nullable(),

@@ -420,15 +420,20 @@ export function buildLayout(input: LayoutInput): BoardLayout {
     if (order === null) return threadPinOrder.size + pinRank.size + 1 + projectRank;
     return order < threadPinOrder.size ? order : order + projectRank;
   };
+  // A thread something else will wake (a scheduled message, a PR watch, a child thread) is carrying on by
+  // itself, so it sorts with the running ones.
+  const waitingThreadIds = new Set(
+    snapshot.waits.filter((wait) => wait.kind === "scheduled" || wait.kind === "event").map((wait) => wait.threadId),
+  );
   for (const [group, cards] of cardsByGroup) {
     // Top group under "priority-unread": every card that is not running.
     // A card without a thread of its own runs when the ancestor thread
     // handling it does ("Handled in …"); only a card nobody handles, or whose
-    // thread is idle, goes on top.
+    // thread is idle with nothing to wake it, goes on top.
     const isIdle = (card: BoardCard) => {
       const threadId = card.threadId ?? coveringAncestor(card, cardsById)?.threadId ?? null;
       const thread = threadId ? threadsById.get(threadId) : undefined;
-      return !thread || !isThreadWorking(thread);
+      return !thread || (!isThreadWorking(thread) && !waitingThreadIds.has(thread.id));
     };
     group.cards = orderColumn(cards, relations, input.sort, isIdle, rank).map(({ card, depth }) => {
       const covering = coveringAncestor(card, cardsById);

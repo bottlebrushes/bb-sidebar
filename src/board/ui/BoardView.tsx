@@ -184,6 +184,10 @@ export function BoardView({
     return [...byId].sort((a, b) => a[1].localeCompare(b[1]));
   }, [projectId, snapshot]);
   const storedById = useMemo(() => new Map((snapshot?.cards ?? []).map((card) => [card.id, card])), [snapshot]);
+  const waitsByThread = useMemo(
+    () => new Map((snapshot?.waits ?? []).map((wait) => [wait.threadId, wait])),
+    [snapshot],
+  );
   const coveringThreadId = (card: BoardCard) => coveringAncestor(card, storedById)?.threadId ?? null;
   const cardsById = useMemo(
     () => new Map(columns.flatMap((column) => column.cards.map((item) => [item.card.id, item] as const))),
@@ -615,6 +619,7 @@ export function BoardView({
                     }}
                     onChildThreadOpened={onNavigate}
                     now={now}
+                    wait={item.card.threadId ? (waitsByThread.get(item.card.threadId) ?? null) : null}
                     onSettle={
                       item.thread && canParkThread(item.thread) && !isSettled(item.thread)
                         ? () => onSettleThread(item.thread!)

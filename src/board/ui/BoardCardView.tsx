@@ -11,11 +11,12 @@ import { StatusGlyph } from "../../StatusGlyph";
 import { ChildThreadBadge, ChildThreadList, collapsedChildThreads } from "../../ChildThreadList";
 import { ParkButton } from "../../ParkButton";
 import { Item, Separator } from "../../components/MenuItem";
-import type { BoardCard } from "../contract";
+import type { BoardCard, CardWait } from "../contract";
 import { useThreadIndicator } from "../../RuntimeOverlays";
 import { useWorkingForDisplay } from "../../StatusSlot";
 import type { LayoutCard } from "../layout";
 import { SubCardBadge, SubCardList, type SubCardLookup } from "./SubCardList";
+import { CardWaitGlyph } from "./CardWaitGlyph";
 import { personInitials, PriorityMark } from "./linear-glyphs";
 
 export type CardAction =
@@ -54,6 +55,7 @@ export function BoardCardView({
   onToggleChildren,
   onChildThreadOpened,
   now,
+  wait,
   onSettle,
   onAction,
   subCards,
@@ -77,6 +79,8 @@ export function BoardCardView({
   /** A child row opened its thread (the row routes itself). */
   onChildThreadOpened(): void;
   now: number;
+  /** What the card's idle thread waits on, from the server's last verdict. */
+  wait: CardWait | null;
   /** Settle the card's thread, as the list's hover checkmark does; absent when it cannot be settled. */
   onSettle?: () => void;
   onAction(action: CardAction): void;
@@ -102,6 +106,12 @@ export function BoardCardView({
   const initials = card.assignee ? personInitials(card.assignee.name) : "";
   const blocked = blockers.length > 0;
   const indicator = useThreadIndicator(thread);
+  // A thread's own glyph wins while it shows work, a question, a failure or a queue state; otherwise
+  // what its idle thread waits on replaces the unread dot, so the green dot only means it needs you.
+  // Keyed on the glyph, not isWorking: a leftover background command keeps bb's resolver "working"
+  // while bb itself draws the unread dot.
+  const shownWait =
+    thread && wait && (!indicator || indicator === "none" || indicator === "unread-success") ? wait : null;
 
   return (
     <CardMenu item={item} onAction={onAction}>
@@ -178,7 +188,11 @@ export function BoardCardView({
             {thread ? (
               <ProviderGlyph providerId={thread.providerId} provider={provider} className="size-3 [&_span]:size-3" />
             ) : null}
-            {indicator ? <StatusGlyph indicator={indicator} label={null} className="size-2.5" /> : null}
+            {shownWait ? (
+              <CardWaitGlyph wait={shownWait} now={now} className="size-2.5" />
+            ) : indicator ? (
+              <StatusGlyph indicator={indicator} label={null} className="size-2.5" />
+            ) : null}
             {onSettle ? (
               // Shown on hover over the trailing glyphs, like a list row's checkmark.
               <span className="absolute inset-y-0 right-0 flex items-center bg-background opacity-0 transition-opacity duration-150 ease-out has-[:focus-visible]:opacity-100 group-hover/card:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none">

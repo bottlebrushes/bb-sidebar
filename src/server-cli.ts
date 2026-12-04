@@ -1,7 +1,7 @@
 import { PluginCliError, cliCommand, defineCli } from "@get-bb/plugin-sdk";
 import type { PluginCliContext, PluginCliRegistration } from "@get-bb/plugin-sdk";
 import type { BoardServer } from "./board/server";
-import { BOARD_CLI_USAGE } from "./board/server";
+import { BOARD_CLI_USAGE } from "./board/server/cli-usage";
 import type { ServerHandlers } from "./server-context";
 import type { ThreadLimitState } from "./contract";
 import type { createServerLifecycle } from "./server-lifecycle";
@@ -299,7 +299,7 @@ export function createServerCli(
         name: "board",
         summary: "List and change board cards, their blockers and parents, and Linear links",
         usage:
-          "bb sidebar board <list|show|project|create|move|block|unblock|parent|duplicate|link|shipped|instructions|sync> [args]",
+          "bb sidebar board <list|show|project|create|move|block|unblock|parent|duplicate|link|shipped|instructions|waits|sync> [args]",
       },
     ],
     run(argv, ctx) {

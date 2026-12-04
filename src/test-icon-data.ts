@@ -25,6 +25,7 @@ export { default as FolderGitIcon } from "@hugeicons/core-free-icons/FolderGitIc
 export { default as GitBranchIcon } from "@hugeicons/core-free-icons/GitBranchIcon";
 export { default as GitPullRequestIcon } from "@hugeicons/core-free-icons/GitPullRequestIcon";
 export { default as HelpCircleIcon } from "@hugeicons/core-free-icons/HelpCircleIcon";
+export { default as HourglassIcon } from "@hugeicons/core-free-icons/HourglassIcon";
 export { default as Link01Icon } from "@hugeicons/core-free-icons/Link01Icon";
 export { default as LinkSquare02Icon } from "@hugeicons/core-free-icons/LinkSquare02Icon";
 export { default as Notification01Icon } from "@hugeicons/core-free-icons/Notification01Icon";

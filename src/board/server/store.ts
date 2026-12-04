@@ -1000,7 +1000,7 @@ export class BoardStore {
     };
   }
 
-  snapshot(projectIds: readonly string[]): Omit<BoardSnapshot, "linearConfigured" | "linearViewerId"> {
+  snapshot(projectIds: readonly string[]): Omit<BoardSnapshot, "linearConfigured" | "linearViewerId" | "waits"> {
     for (const projectId of projectIds) this.ensureColumns(projectId);
     const listed = new Set(projectIds);
     return {

@@ -19,6 +19,7 @@ import {
 import { type CardChip, createCardChip } from "./card-chip";
 import { type CardEdits, createCardEdits } from "./card-edits";
 import { createCardNotices } from "./card-notices";
+import { createCardWaits } from "./card-waits";
 import { checkDoneMove, type ChildCardState } from "./done-guard";
 import {
   createIssue,
@@ -49,29 +50,6 @@ const SYNC_INTERVAL_MS = 20_000;
 const firstMessageEventSchema = z.object({
   input: z.array(z.object({ text: z.string().optional() }).passthrough()),
 });
-
-export const BOARD_CLI_USAGE = `  board list [--all] [--column <name>]   Cards in this project (or every project).
-  board show [cardRef]                   One card; cardRef defaults to this thread's card.
-  board project <cardRef> <linear project name|->  Assign, change, or clear a card's Linear project.
-  board create <title...> [--project <projectId>] [--column <name>] [--parent <cardRef>] [--blocked-by <cardRef>]
-  board move <cardRef> <column...>       Move a card to a column (name, case-insensitive). A Done
-                                         column is refused while a child card is not Done/Canceled.
-  board block <cardRef> <blockerRef>     Mark <cardRef> blocked by <blockerRef>.
-  board unblock <cardRef> <blockerRef>   Remove that blocking relation.
-  board parent <cardRef> <parentRef|->   Make a card a sub-item of another, or clear it.
-  board duplicate <cardRef> <mainRef|->  Mark a card a duplicate of the main card, or clear it.
-  board link <cardRef> <threadId|->      Link a card to a thread, or unlink it.
-  board shipped <projectId> <columns|default>   Set shipped Linear columns (comma-separated names).
-  board card-threads <projectId> <threadProjectId|default> [environmentProviderId|default]
-                                         Where the card page starts this project's card threads.
-  board instructions <projectId> [on|off|default] [--text <workflow>|-]
-                                         What threads working this board's cards are told (default: on
-                                         when linked to Linear), plus its workflow text; prints the result.
-  board move-link <fromProjectId> <toProjectId>  Move a Linear link, its cards and their threads, to an unlinked project.
-  board sync                             Pull every linked project from Linear now.
-
-cardRef: a card id, a Linear identifier such as TRA-123, or "this" (the
-thread running the command). "this" creates the thread's card when missing.`;
 
 export interface BoardServer {
   handlers: BoardHandlers;
@@ -158,6 +136,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
   const linear = createLinearClient(apiKey);
   const store = new BoardStore(db);
   const notices = createCardNotices(bb, store, linear);
+  const waits = createCardWaits(bb, store, db, { sendNotice: notices.sendNotice, publish: () => publish() });
   let viewer: { id: string; name: string } | null = null;
   /** The key's Linear user, fetched once; null while unknown or without a key. */
   async function linearViewer(): Promise<{ id: string; name: string } | null> {
@@ -172,6 +151,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
   const branchByEnvironment = new Map<string, string | null>();
 
   const publish = () => bb.realtime.publish(BOARD_CHANNEL, {});
+  waits.register();
   const titles = createTitleSync(bb, store, linear, publish);
   const threadLinks = createThreadLinks(bb, db);
   const chip = createCardChip(bb, store, threadLinks, {
@@ -244,6 +224,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
       ...store.snapshot(await projectIds()),
       linearConfigured: configured,
       linearViewerId: configured ? ((await linearViewer())?.id ?? null) : null,
+      waits: waits.waits(),
     };
   }
 
@@ -924,6 +905,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     describeCard,
     threadProjectId,
     setCardLinearProjectByName,
+    declareWait: waits.declare,
   });
   registerBoardInstructions(bb, store, db);
 
@@ -961,6 +943,18 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
             : store.snapshot(await projectIds()).cards.map((card) => store.card(card.id))
         ).filter((card) => !column || store.column(card.column_id).name.toLowerCase() === column);
         return ok(cards.map(describeCard).join("\n") || "No cards.");
+      }
+      case "waits":
+        return ok(waits.report(flags.has("--all") ? null : await currentProject()));
+      case "watches": {
+        // An outside service (e.g. a PR watcher) replaces every watch it holds: [{"threadId","reason"}].
+        const [source, ...json] = positional;
+        if (!source || !json.length) throw new BoardError("Usage: board watches <source> <json>");
+        const entries = z
+          .array(z.object({ threadId: z.string().min(1), reason: z.string().trim().min(1).max(200) }).strict())
+          .parse(JSON.parse(json.join(" ")));
+        await waits.setWatches(source, entries);
+        return ok(`${source} watches ${entries.length} thread${entries.length === 1 ? "" : "s"}.`);
       }
       case "show":
         return ok(describeCard(await resolveCard(positional[0] ?? "this", ctx)));

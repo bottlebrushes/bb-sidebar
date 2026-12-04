@@ -99,4 +99,27 @@ export const BOARD_MIGRATIONS = [
   // link (on when linked), 0/1 overrides it; text is the board's own workflow, added after the defaults.
   `ALTER TABLE board_projects ADD COLUMN agent_instructions_enabled INTEGER`,
   `ALTER TABLE board_projects ADD COLUMN agent_instructions TEXT`,
+  // What a card's idle thread waits on (card-waits.ts): the agent's record from board_set_waiting, when its
+  // last turn started, the board's verdict at that turn's end, and the last stalled nudge.
+  `CREATE TABLE IF NOT EXISTS board_thread_waits (
+     thread_id         TEXT PRIMARY KEY,
+     declared_kind     TEXT,
+     declared_reason   TEXT,
+     declared_at       INTEGER,
+     turn_started_at   INTEGER,
+     verdict           TEXT,
+     verdict_reason    TEXT,
+     wakes_at          INTEGER,
+     judged_at         INTEGER,
+     nudged_column_id  TEXT,
+     nudged_at         INTEGER
+   )`,
+  // Outside services that will wake a thread (card-waits.ts), e.g. a PR watcher: one row per source and
+  // thread, replaced whole by `board watches <source> <json>`.
+  `CREATE TABLE IF NOT EXISTS board_thread_watches (
+     source     TEXT NOT NULL,
+     thread_id  TEXT NOT NULL,
+     reason     TEXT NOT NULL,
+     PRIMARY KEY (source, thread_id)
+   )`,
 ];
