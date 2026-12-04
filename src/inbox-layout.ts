@@ -1,5 +1,5 @@
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk";
-import type { ChildStatusKind } from "./child-status";
+import { threadAsksForInput, type ChildStatusKind } from "./child-status";
 import type { OrderUnit } from "./pinned-order";
 import { visibleInboxThreads } from "./inbox";
 
@@ -113,31 +113,46 @@ export function sameOrder(left: readonly string[], right: readonly string[]): bo
 }
 
 /** Whether the mode orders Active by time, so the rows have no manual order to drag. */
-export function sortsActiveByTime(mode: ActiveSortMode): boolean {
+export function sortsActiveByTime(mode: ActiveSortMode): mode is "activity" | "waiting" | "created" {
   return mode === "activity" || mode === "waiting" || mode === "created";
 }
 
+/**
+ * Order Active for a time-based mode. Threads waiting on the user (a pending
+ * question, approval, or prompt, their own or, via `askingParentIds`, a
+ * child's) lead the shelf in the mode's order: bb moves neither `updatedAt`
+ * nor `latestAttentionAt` when a question arrives, so time alone would leave
+ * them wherever their last turn put them. Manual and project order is copied.
+ */
 export function sortActiveThreads(
   threads: readonly PluginSidebarThread[],
   mode: ActiveSortMode,
+  askingParentIds: ReadonlySet<string>,
 ): PluginSidebarThread[] {
+  if (!sortsActiveByTime(mode)) return [...threads];
+  const asking: PluginSidebarThread[] = [];
+  const rest: PluginSidebarThread[] = [];
+  for (const thread of [...threads].sort(activeTimeComparator(mode))) {
+    (threadAsksForInput(thread) || askingParentIds.has(thread.id) ? asking : rest).push(thread);
+  }
+  return [...asking, ...rest];
+}
+
+function activeTimeComparator(
+  mode: "activity" | "waiting" | "created",
+): (left: PluginSidebarThread, right: PluginSidebarThread) => number {
   if (mode === "waiting") {
     // bb moves `latestAttentionAt` when a turn finishes, not when the thread is
     // read, renamed, or pinned, so a thread joins the end once it has news and
     // then holds its place until it has more.
-    return [...threads].sort(
-      (left, right) =>
-        left.latestAttentionAt - right.latestAttentionAt ||
-        left.createdAt - right.createdAt ||
-        left.id.localeCompare(right.id),
-    );
+    return (left, right) =>
+      left.latestAttentionAt - right.latestAttentionAt ||
+      left.createdAt - right.createdAt ||
+      left.id.localeCompare(right.id);
   }
-  if (mode !== "activity" && mode !== "created") return [...threads];
   const primaryKey = mode === "activity" ? "updatedAt" : "createdAt";
-  return [...threads].sort(
-    (left, right) =>
-      right[primaryKey] - left[primaryKey] || right.updatedAt - left.updatedAt || right.createdAt - left.createdAt,
-  );
+  return (left, right) =>
+    right[primaryKey] - left[primaryKey] || right.updatedAt - left.updatedAt || right.createdAt - left.createdAt;
 }
 
 export function visibleShelfThreads(

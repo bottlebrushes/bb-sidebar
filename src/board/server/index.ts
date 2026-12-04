@@ -16,6 +16,8 @@ import {
   type BoardSnapshot,
   type ColumnCategory,
 } from "../contract";
+import { type CardChip, createCardChip } from "./card-chip";
+import { type CardEdits, createCardEdits } from "./card-edits";
 import { createCardNotices } from "./card-notices";
 import { checkDoneMove, type ChildCardState } from "./done-guard";
 import {
@@ -32,18 +34,16 @@ import {
   identifierFromBranch,
   updateIssue,
 } from "./linear";
+import { registerAgentTools } from "./agent-tools";
+import { instructionsCli, registerBoardInstructions, setAgentInstructions } from "./agent-instructions";
 import { BoardError, BoardStore, type CardRow, type ColumnRow } from "./store";
 import { syncLinkedProject } from "./sync";
+import { createThreadLinks } from "./thread-links";
+import { createTitleSync } from "./title-sync";
 
-export { BOARD_MIGRATIONS } from "./store";
+export { BOARD_MIGRATIONS } from "./migrations";
 
 const SYNC_INTERVAL_MS = 20_000;
-
-/** What the Linear Card plugin keeps per thread. */
-const linearCardMetadataSchema = z.object({
-  identifier: z.string().optional().catch(undefined),
-  unlinked: z.boolean().optional().catch(undefined),
-});
 
 /** A thread's first `client/turn/requested` event, as far as the board reads it. */
 const firstMessageEventSchema = z.object({
@@ -62,6 +62,12 @@ export const BOARD_CLI_USAGE = `  board list [--all] [--column <name>]   Cards i
   board duplicate <cardRef> <mainRef|->  Mark a card a duplicate of the main card, or clear it.
   board link <cardRef> <threadId|->      Link a card to a thread, or unlink it.
   board shipped <projectId> <columns|default>   Set shipped Linear columns (comma-separated names).
+  board card-threads <projectId> <threadProjectId|default> [environmentProviderId|default]
+                                         Where the card page starts this project's card threads.
+  board instructions <projectId> [on|off|default] [--text <workflow>|-]
+                                         What threads working this board's cards are told (default: on
+                                         when linked to Linear), plus its workflow text; prints the result.
+  board move-link <fromProjectId> <toProjectId>  Move a Linear link, its cards and their threads, to an unlinked project.
   board sync                             Pull every linked project from Linear now.
 
 cardRef: a card id, a Linear identifier such as TRA-123, or "this" (the
@@ -81,7 +87,7 @@ interface CreateCardInput {
   threadId?: string | null;
 }
 
-interface MoveCardInput {
+export interface MoveCardInput {
   cardId?: string;
   threadId?: string;
   projectId?: string;
@@ -95,7 +101,7 @@ export interface BoardHandlers {
   updateCard(input: { cardId: string; title?: string; description?: string; priority?: number }): Promise<BoardCard>;
   moveCard(input: MoveCardInput): Promise<BoardCard>;
   deleteCard(input: { cardId: string }): Promise<{ ok: boolean }>;
-  linkThread(input: { cardId: string; threadId: string | null }): Promise<BoardCard>;
+  linkThread(input: { cardId: string; threadId: string | null; replace?: boolean }): Promise<BoardCard>;
   setBlocked(input: { blockerCardId: string; blockedCardId: string; blocked: boolean }): Promise<{ ok: boolean }>;
   setParent(input: { cardId: string; parentCardId: string | null }): Promise<BoardCard>;
   setDuplicate(input: { cardId: string; mainCardId: string | null }): Promise<BoardCard>;
@@ -117,7 +123,22 @@ export interface BoardHandlers {
   }): Promise<{ columns: BoardColumn[] }>;
   setColumnOrder(input: { projectId: string; columnIds: string[] | null }): Promise<{ columns: BoardColumn[] }>;
   setShippedColumns(input: { projectId: string; linearStateIds: string[] | null }): Promise<BoardProject>;
+  setCardThreadDefaults(input: {
+    projectId: string;
+    threadProjectId: string | null;
+    threadEnvironmentProviderId: string | null;
+  }): Promise<BoardProject>;
+  setAgentInstructions(input: {
+    projectId: string;
+    enabled: boolean | null;
+    text: string | null;
+  }): Promise<BoardProject>;
+  listEnvironmentProviders(input: { projectId: string }): Promise<Array<{ id: string; displayName: string }>>;
   syncNow(input: { projectId?: string }): Promise<{ ok: boolean }>;
+  chipCard: CardChip["chipCard"];
+  chipCandidates: CardChip["chipCandidates"];
+  cardOptions: CardEdits["cardOptions"];
+  setAssignee: CardEdits["setAssignee"];
 }
 
 export function createBoardServer(bb: BbPluginApi, db: Database.Database): BoardServer {
@@ -151,6 +172,13 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
   const branchByEnvironment = new Map<string, string | null>();
 
   const publish = () => bb.realtime.publish(BOARD_CHANNEL, {});
+  const titles = createTitleSync(bb, store, linear, publish);
+  const threadLinks = createThreadLinks(bb, db);
+  const chip = createCardChip(bb, store, threadLinks, {
+    apiKey,
+    viewerId: async () => (await linearViewer())?.id ?? null,
+  });
+  const edits = createCardEdits(store, linear, publish);
   async function projectIds(): Promise<string[]> {
     return (await bb.sdk.projects.list({ includePersonal: true })).map((project) => project.id);
   }
@@ -361,6 +389,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     };
     if (card.linear_issue_id && Object.keys(values).length) await updateIssue(linear, card.linear_issue_id, values);
     const updated = store.updateCard(card.id, values);
+    if (input.title !== undefined) await titles.syncLinked(updated, true);
     publish();
     return store.toCard(updated);
   }
@@ -472,21 +501,25 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     return store.toCard(store.card(card.id));
   }
 
-  async function linkThread(input: { cardId: string; threadId: string | null }) {
+  async function linkThread(input: { cardId: string; threadId: string | null; replace?: boolean }) {
     const card = store.card(input.cardId);
     if (input.threadId) {
       const other = store.cardByThread(input.threadId);
-      if (other && other.id !== card.id) throw new BoardError(`That thread is already linked to "${other.title}"`);
+      if (other && other.id !== card.id) {
+        if (!input.replace) throw new BoardError(`That thread is already linked to "${other.title}"`);
+        store.updateCard(other.id, { thread_id: null });
+      }
     }
-    const updated = store.updateCard(card.id, { thread_id: input.threadId });
-    if (card.thread_id && card.thread_id !== input.threadId) await notices.withdrawNotices(card.thread_id);
-    if (card.linear_identifier) {
-      if (card.thread_id && card.thread_id !== input.threadId)
-        await clearLinearCard(card.thread_id, card.linear_identifier);
-      if (input.threadId) await mirrorToLinearCard(input.threadId, card.linear_identifier, true);
+    const linked = store.updateCard(card.id, { thread_id: input.threadId });
+    if (card.thread_id && card.thread_id !== input.threadId) {
+      await notices.withdrawNotices(card.thread_id);
+      // Unlinked on purpose: branch and first-message detection must not link it back.
+      if (card.linear_identifier) await threadLinks.remember(card.thread_id, null);
     }
+    if (input.threadId && card.linear_identifier) await threadLinks.remember(input.threadId, card.linear_identifier);
+    await titles.syncLinked(linked);
     publish();
-    return store.toCard(updated);
+    return store.toCard(store.card(card.id));
   }
 
   async function deleteCard(input: { cardId: string }) {
@@ -505,7 +538,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     const prompt = [
       heading,
       card.description.trim() || null,
-      `---\nBoard card ${card.linear_identifier ?? card.id}${card.linear_url ? ` (${card.linear_url})` : ""}. Keep it current with the board_* tools; "this" is this card.`,
+      `---\nBoard card ${card.linear_identifier ?? card.id}${card.linear_url ? ` (${card.linear_url})` : ""}. Keep it current with the board_* tools; "this" is this card. This thread's title is the card's title: renaming the thread renames the card${card.linear_identifier ? " and its Linear issue" : ""}, so leave it unless the card itself should be renamed.`,
     ]
       .filter((part): part is string => part !== null)
       .join("\n\n");
@@ -514,15 +547,17 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
 
   /**
    * Start a card's thread from the board's card page: spawn it with what the
-   * user chose in the composer and link it to the card (and its Linear Card
-   * chip). The card stays in its column; the thread moves it.
+   * user chose in the composer and link it to the card. The card stays in its
+   * column; the thread moves it.
    */
   async function startCardThread(input: { cardId: string; request: NewThreadRequest }) {
     const card = store.card(input.cardId);
     if (card.thread_id) throw new BoardError("This card already has a thread");
-    const thread = await bb.sdk.threads.spawn(input.request);
-    store.updateCard(card.id, { thread_id: thread.id });
-    if (card.linear_identifier) await mirrorToLinearCard(thread.id, card.linear_identifier, true);
+    // Named after the card from the start, so bb does not generate a title of its own.
+    const thread = await bb.sdk.threads.spawn({ ...input.request, title: card.title });
+    const linked = store.updateCard(card.id, { thread_id: thread.id });
+    if (card.linear_identifier) await threadLinks.remember(thread.id, card.linear_identifier, thread.projectId);
+    await titles.syncLinked(linked);
     publish();
     return { threadId: thread.id };
   }
@@ -554,75 +589,6 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     }
     publish();
     return store.toProject(store.project(input.projectId));
-  }
-
-  /**
-   * Linear Card's per-thread metadata namespace. bb's SDK can read and write
-   * another plugin's thread metadata since 0.5; the pinned 0.4 typings do not
-   * declare it, so the calls are checked at runtime and skipped when absent.
-   */
-  type PluginMetadataApi = {
-    getPluginMetadata(args: { threadId: string; pluginId: string }): Promise<unknown>;
-    updatePluginMetadata(args: {
-      threadId: string;
-      pluginId: string;
-      set?: Record<string, unknown>;
-      remove?: string[];
-    }): Promise<unknown>;
-  };
-  function pluginMetadataApi(): PluginMetadataApi | null {
-    // `in` misses methods a proxied SDK serves on access, so check the value.
-    const threads = bb.sdk.threads as unknown as Partial<PluginMetadataApi>;
-    const supported =
-      typeof threads.getPluginMetadata === "function" && typeof threads.updatePluginMetadata === "function";
-    return supported ? (threads as PluginMetadataApi) : null;
-  }
-
-  /**
-   * The Linear issue the Linear Card plugin shows for a thread: its explicit
-   * link, or false when the user unlinked the thread there.
-   */
-  async function linearCardLink(threadId: string): Promise<string | false | null> {
-    const api = pluginMetadataApi();
-    if (!api) return null;
-    try {
-      const raw = await api.getPluginMetadata({ threadId, pluginId: "linear-card" });
-      const parsed = linearCardMetadataSchema.safeParse(raw);
-      if (!parsed.success) return null;
-      if (parsed.data.unlinked) return false;
-      return parsed.data.identifier ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Show a card's issue in its thread's Linear Card chip. `force` (an explicit
-   * board link) replaces whatever the chip had; otherwise only a thread with no
-   * Linear Card choice yet is filled in, so an unlink or another issue stays.
-   */
-  async function mirrorToLinearCard(threadId: string, identifier: string, force: boolean) {
-    const api = pluginMetadataApi();
-    if (!api) return;
-    try {
-      if (!force && (await linearCardLink(threadId)) !== null) return;
-      await api.updatePluginMetadata({ threadId, pluginId: "linear-card", set: { identifier }, remove: ["unlinked"] });
-    } catch (error) {
-      bb.log.warn(`Linear Card link for ${threadId} failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-
-  /** Clear a thread's Linear Card chip when it still shows the card it was unlinked from. */
-  async function clearLinearCard(threadId: string, identifier: string) {
-    const api = pluginMetadataApi();
-    if (!api || (await linearCardLink(threadId)) !== identifier) return;
-    try {
-      await api.updatePluginMetadata({ threadId, pluginId: "linear-card", remove: ["identifier"] });
-    } catch (error) {
-      bb.log.warn(
-        `Linear Card unlink for ${threadId} failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
   }
 
   /** First message of each thread, read once: it never changes. */
@@ -681,51 +647,44 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
   }
 
   /**
-   * Keep a thread's board card and its Linear Card chip the same issue. The
-   * chip's explicit choice wins when its card is free (the user picked it in
-   * the chip); otherwise the board's card is written to the chip. An unlinked
-   * chip unlinks the card. A thread with neither is linked by cardForThread.
-   * Returns whether the board changed.
+   * Link a thread that has no card yet: to the issue it was last linked to
+   * when that card is free, else to what cardForThread detects, unless the
+   * user unlinked it. Returns whether the board changed.
    */
   async function reconcileThread(thread: {
     id: string;
+    projectId: string;
     environmentId: string | null;
     parentThreadId?: string | null;
   }): Promise<boolean> {
     if (!store.linkedProjects().length) return false;
+    const remembered = threadLinks.remembered(thread.id);
     const current = store.cardByThread(thread.id);
-    const chip = await linearCardLink(thread.id);
-    if (current && !current.linear_identifier) return false;
-    if (chip === false) {
-      if (!current) return false;
-      store.updateCard(current.id, { thread_id: null }, false);
-      return true;
-    }
-    if (chip !== null && chip !== current?.linear_identifier) {
-      const target = store.cardByIdentifier(chip);
-      if (target && !target.thread_id) {
-        if (current) store.updateCard(current.id, { thread_id: null }, false);
-        store.updateCard(target.id, { thread_id: thread.id }, false);
-        return true;
-      }
-    }
     if (current) {
-      if (chip !== current.linear_identifier) await mirrorToLinearCard(thread.id, current.linear_identifier!, true);
+      // A link made before links were remembered is remembered on its next pass.
+      if (current.linear_identifier && remembered === undefined)
+        await threadLinks.remember(thread.id, current.linear_identifier, thread.projectId);
       return false;
     }
-    const card = await cardForThread(thread);
-    if (!card) return false;
+    if (remembered === null) return false;
+    const card = remembered === undefined ? await cardForThread(thread) : store.cardByIdentifier(remembered);
+    if (!card?.linear_identifier || card.thread_id) return false;
     store.updateCard(card.id, { thread_id: thread.id }, false);
-    await mirrorToLinearCard(thread.id, card.linear_identifier!, true);
+    await threadLinks.remember(thread.id, card.linear_identifier, thread.projectId);
     return true;
   }
 
   /** Reconcile every open thread, in every project: an issue's work can live in another repo's project. */
   async function reconcileAllThreads() {
     let changed = false;
+    let imported = true;
     const open = new Set<string>();
     for (let offset = 0; ; offset += 500) {
       const page = await bb.sdk.threads.list({ archived: false, includeHidden: true, limit: 500, offset });
+      await threadLinks.importLinearCardLinks(page).catch((error: unknown) => {
+        imported = false;
+        bb.log.warn(`Linear Card link import failed: ${error instanceof Error ? error.message : String(error)}`);
+      });
       for (const thread of page) {
         open.add(thread.id);
         try {
@@ -736,6 +695,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
       }
       if (page.length < 500) break;
     }
+    if (imported) await threadLinks.finishLinearCardImport();
     // Linear cards still pointing at a thread that was archived or deleted
     // (including ones missed while the plugin was down) are freed.
     const linked = db
@@ -751,7 +711,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
 
   // An archived (or deleted) thread no longer works on its card: the Linear
   // card stays where it is, but without the thread, so it reads "Needs agent"
-  // and opens its card page. The thread's Linear Card chip keeps the issue, so
+  // and opens its card page. The thread's link stays remembered, so
   // unarchiving the thread relinks it the next time it works. Board notices
   // still queued for an archived thread are withdrawn: delivered after an
   // unarchive, they would state a column the card has since left.
@@ -766,11 +726,15 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     });
   }
 
-  // A thread starting work is reconciled now, not at the next full sync. Its
-  // card stays in its column: only the thread (or a person) moves it.
+  // A thread starting work is reconciled now, not at the next full sync, and
+  // a new link names it after its card. Its card stays in its column: only
+  // the thread (or a person) moves it.
   bb.events.on("thread.active", ({ thread }) => {
     void (async () => {
-      if (await reconcileThread(thread)) publish();
+      const linked = await reconcileThread(thread);
+      const card = store.cardByThread(thread.id);
+      const renamed = card ? await titles.syncCard(card, thread.title) : false;
+      if (linked || renamed) publish();
     })().catch((error: unknown) => {
       bb.log.warn(`board link for ${thread.id} failed: ${error instanceof Error ? error.message : String(error)}`);
     });
@@ -862,11 +826,29 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
       publish();
       return store.toProject(store.project(input.projectId));
     },
+    async setCardThreadDefaults(input) {
+      store.setCardThreadDefaults(input.projectId, input.threadProjectId, input.threadEnvironmentProviderId);
+      publish();
+      return store.toProject(store.project(input.projectId));
+    },
+    async setAgentInstructions(input) {
+      setAgentInstructions(store, db, input);
+      publish();
+      return store.toProject(store.project(input.projectId));
+    },
+    async listEnvironmentProviders(input) {
+      const providers = await bb.sdk.environments.listProviders({ projectId: input.projectId });
+      return providers.map((provider) => ({ id: provider.id, displayName: provider.displayName }));
+    },
     async syncNow(input) {
       const ids = input.projectId ? [input.projectId] : store.linkedProjects().map((row) => row.project_id);
       for (const projectId of ids) await syncProject(projectId, true);
       return { ok: true };
     },
+    chipCard: chip.chipCard,
+    chipCandidates: chip.chipCandidates,
+    cardOptions: edits.cardOptions,
+    setAssignee: edits.setAssignee,
   };
 
   bb.background.service("board-linear-sync", {
@@ -878,6 +860,10 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
             await syncProject(project.project_id);
           }
         }
+        // After the Linear pull, so a title changed in Linear reaches its thread in the same pass.
+        await titles.syncAll().catch((error: unknown) => {
+          bb.log.warn(`title sync failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, SYNC_INTERVAL_MS);
           signal.addEventListener(
@@ -939,6 +925,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     threadProjectId,
     setCardLinearProjectByName,
   });
+  registerBoardInstructions(bb, store, db);
 
   async function runCli(args: string[], ctx: PluginCliContext) {
     const [subcommand, ...rest] = args;
@@ -1091,6 +1078,37 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
             : `Shipped columns for ${projectId}: ${selected}.`,
         );
       }
+      case "card-threads": {
+        const [projectId, threadProject, environment] = positional;
+        if (!projectId || !threadProject)
+          throw new BoardError(
+            "Usage: board card-threads <projectId> <threadProjectId|default> [environmentProviderId|default]",
+          );
+        const [threadProjectId, threadEnvironmentProviderId] = [threadProject, environment].map((value) =>
+          !value || value.toLowerCase() === "default" ? null : value,
+        );
+        const project = await handlers.setCardThreadDefaults({
+          projectId,
+          threadProjectId: threadProjectId ?? null,
+          threadEnvironmentProviderId: threadEnvironmentProviderId ?? null,
+        });
+        return ok(
+          `Card threads for ${projectId} start in ${project.threadProjectId ?? "the card's project"} on ${project.threadEnvironmentProviderId ?? "a git worktree"}.`,
+        );
+      }
+      case "instructions": {
+        const result = instructionsCli(store, db, positional, flag("--text"));
+        publish();
+        return ok(result);
+      }
+      case "move-link": {
+        const [fromId, toId] = positional;
+        if (!fromId || !toId) throw new BoardError("Usage: board move-link <fromProjectId> <toProjectId>");
+        store.moveLinearLink(fromId, toId);
+        await syncProject(toId, true);
+        publish();
+        return ok(`Moved the Linear link from ${fromId} to ${toId}; ${store.projectCards(toId).length} cards.`);
+      }
       case "sync":
         await handlers.syncNow({});
         return ok("Synced.");
@@ -1109,270 +1127,4 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
       }
     },
   };
-}
-
-function registerAgentTools(
-  bb: BbPluginApi,
-  deps: {
-    store: BoardStore;
-    handlers: BoardHandlers;
-    moveCard(input: MoveCardInput, byThreadId: string | null): Promise<BoardCard>;
-    resolveCard(ref: string, ctx: { threadId?: string; projectId?: string }): Promise<CardRow>;
-    columnByName(projectId: string, name: string): ColumnRow;
-    describeCard(card: CardRow): string;
-    threadProjectId(threadId: string): Promise<string>;
-    setCardLinearProjectByName(cardId: string, name: string): Promise<BoardCard>;
-  },
-) {
-  const {
-    store,
-    handlers,
-    moveCard,
-    resolveCard,
-    columnByName,
-    describeCard,
-    threadProjectId,
-    setCardLinearProjectByName,
-  } = deps;
-  const cardRef = z
-    .string()
-    .trim()
-    .min(1)
-    .describe('Card id, Linear identifier (e.g. TRA-123), or "this" for your own thread\'s card');
-  const fail = (error: unknown) => ({
-    content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }],
-    isError: true,
-  });
-
-  bb.agents.registerTool({
-    name: "board_list_cards",
-    description:
-      "List the cards on the bb board for your project (or a column of it), with status, blockers and parents.",
-    parameters: z
-      .object({ column: z.string().optional().describe('Only cards in this column, e.g. "In Progress"') })
-      .strict(),
-    async execute({ column }, ctx) {
-      try {
-        const projectId = await threadProjectId(ctx.threadId);
-        const target = column ? columnByName(projectId, column) : null;
-        const cards = store.projectCards(projectId).filter((card) => !target || card.column_id === target.id);
-        const columns = store
-          .columns(projectId)
-          .map((candidate) => candidate.name)
-          .join(", ");
-        return `${cards.map(describeCard).join("\n") || "No cards."}\nColumns: ${columns}`;
-      } catch (error) {
-        return fail(error);
-      }
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "board_get_card",
-    description: "Show one bb board card. Defaults to the card of your own thread.",
-    parameters: z.object({ card: cardRef.default("this") }).strict(),
-    async execute({ card }, ctx) {
-      try {
-        return describeCard(await resolveCard(card, ctx));
-      } catch (error) {
-        return fail(error);
-      }
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "board_create_card",
-    description:
-      "Create a card on the bb board in your project. In a project linked to Linear this creates a Linear issue.",
-    parameters: z
-      .object({
-        title: z.string().trim().min(1).max(500),
-        description: z.string().max(50_000).optional(),
-        column: z.string().optional().describe("Column name; defaults to the first not-started column"),
-        parent: cardRef
-          .optional()
-          .describe(
-            'Make the new card a sub-item of this card. Use "this" when the work is part of your own task: the board then shows it as handled by your thread instead of needing its own agent',
-          ),
-        blockedBy: z.array(cardRef).max(20).optional().describe("Cards the new card waits on"),
-        linearProject: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Linear project (epic) name to put the new card in"),
-      })
-      .strict(),
-    async execute(input, ctx) {
-      try {
-        const projectId = await threadProjectId(ctx.threadId);
-        const card = await handlers.createCard({
-          projectId,
-          title: input.title,
-          ...(input.description ? { description: input.description } : {}),
-          ...(input.column ? { columnId: columnByName(projectId, input.column).id } : {}),
-          ...(input.parent ? { parentCardId: (await resolveCard(input.parent, ctx)).id } : {}),
-        });
-        for (const ref of input.blockedBy ?? []) {
-          await handlers.setBlocked({
-            blockerCardId: (await resolveCard(ref, ctx)).id,
-            blockedCardId: card.id,
-            blocked: true,
-          });
-        }
-        if (input.linearProject) await setCardLinearProjectByName(card.id, input.linearProject);
-        return describeCard(store.card(card.id));
-      } catch (error) {
-        return fail(error);
-      }
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "board_update_card",
-    description:
-      "Change a bb board card: move it to another column (the `column` field), edit its title, description or priority, or put it in a Linear project (the epic it belongs to). Defaults to your own thread's card. A card cannot move to a Done (completed) column while any of its child cards (sub-items) is not Done or Canceled: the call fails and lists each open child with its thread, so finish or cancel those first.",
-    parameters: z
-      .object({
-        card: cardRef.default("this"),
-        column: z.string().optional().describe('Target column name, e.g. "In Review" or "Done"'),
-        title: z.string().trim().min(1).max(500).optional(),
-        description: z.string().max(50_000).optional(),
-        priority: z.number().int().min(0).max(4).optional().describe("0 none, 1 urgent, 2 high, 3 medium, 4 low"),
-        linearProject: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe('Linear project (epic) name to put the card in, or "-" to take it out of its project'),
-      })
-      .strict(),
-    async execute(input, ctx) {
-      try {
-        if (Object.entries(input).every(([key, value]) => key === "card" || value === undefined))
-          throw new BoardError(
-            "Provide at least one card change: column, title, description, priority, or linearProject",
-          );
-        const card = await resolveCard(input.card, ctx);
-        if (input.title !== undefined || input.description !== undefined || input.priority !== undefined) {
-          await handlers.updateCard({
-            cardId: card.id,
-            ...(input.title !== undefined ? { title: input.title } : {}),
-            ...(input.description !== undefined ? { description: input.description } : {}),
-            ...(input.priority !== undefined ? { priority: input.priority } : {}),
-          });
-        }
-        if (input.linearProject) await setCardLinearProjectByName(card.id, input.linearProject);
-        if (input.column)
-          await moveCard({ cardId: card.id, columnId: columnByName(card.project_id, input.column).id }, ctx.threadId);
-        return describeCard(store.card(card.id));
-      } catch (error) {
-        return fail(error);
-      }
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "board_set_relation",
-    description:
-      "Mark a bb board card as blocked by another card (or remove that), make it a sub-item of another card (parent), or mark it a duplicate of a main card. Defaults to your own thread's card.",
-    parameters: z
-      .object({
-        card: cardRef.default("this"),
-        blockedBy: cardRef.optional().describe("Add: the card this one waits on"),
-        unblockedBy: cardRef.optional().describe("Remove a blocker"),
-        parent: z.union([cardRef, z.null()]).optional().describe("Parent card, or null to clear"),
-        duplicateOf: z
-          .union([cardRef, z.null()])
-          .optional()
-          .describe("The main card this one duplicates, or null to clear"),
-      })
-      .strict(),
-    async execute(input, ctx) {
-      try {
-        const card = await resolveCard(input.card, ctx);
-        if (input.blockedBy) {
-          await handlers.setBlocked({
-            blockerCardId: (await resolveCard(input.blockedBy, ctx)).id,
-            blockedCardId: card.id,
-            blocked: true,
-          });
-        }
-        if (input.unblockedBy) {
-          await handlers.setBlocked({
-            blockerCardId: (await resolveCard(input.unblockedBy, ctx)).id,
-            blockedCardId: card.id,
-            blocked: false,
-          });
-        }
-        if (input.parent !== undefined) {
-          await handlers.setParent({
-            cardId: card.id,
-            parentCardId: input.parent === null ? null : (await resolveCard(input.parent, ctx)).id,
-          });
-        }
-        if (input.duplicateOf !== undefined) {
-          await handlers.setDuplicate({
-            cardId: card.id,
-            mainCardId: input.duplicateOf === null ? null : (await resolveCard(input.duplicateOf, ctx)).id,
-          });
-        }
-        return describeCard(store.card(card.id));
-      } catch (error) {
-        return fail(error);
-      }
-    },
-  });
-
-  bb.agents.registerTool({
-    name: "board_link_card",
-    description:
-      'Claim an existing bb board card (e.g. a Linear issue TRA-123) as your own thread\'s card, so "this" refers to it and the thread header shows it. Fails when another thread already holds the card.',
-    parameters: z
-      .object({ card: z.string().trim().min(1).describe("Card id or Linear identifier, e.g. TRA-123") })
-      .strict(),
-    async execute(input, ctx) {
-      try {
-        if (input.card === "this") throw new BoardError('Name the card to claim (an id or e.g. TRA-123), not "this"');
-        const card = await resolveCard(input.card, ctx);
-        if (card.thread_id === ctx.threadId) return describeCard(card);
-        if (card.thread_id)
-          throw new BoardError(`${card.linear_identifier ?? card.id} is already held by thread ${card.thread_id}`);
-        const current = store.cardByThread(ctx.threadId);
-        if (current) {
-          // In a Linear-linked project every card made on the board is an issue, so a card without one is
-          // the bare local card "this" made before the thread knew its issue: it gives way. Real work does not.
-          const placeholder =
-            store.isLinked(store.project(current.project_id)) &&
-            !current.linear_issue_id &&
-            !current.description.trim() &&
-            !store.blockersOf(current.id).length &&
-            !store.blockingOf(current.id).length &&
-            !store.projectCards(current.project_id).some((row) => row.parent_card_id === current.id);
-          if (!placeholder) {
-            throw new BoardError(
-              `This thread already holds "${current.title}" (${current.linear_identifier ?? current.id}); ask the user to move the thread to ${card.linear_identifier ?? card.id}`,
-            );
-          }
-          await handlers.deleteCard({ cardId: current.id });
-        }
-        await handlers.linkThread({ cardId: card.id, threadId: ctx.threadId });
-        return describeCard(store.card(card.id));
-      } catch (error) {
-        return fail(error);
-      }
-    },
-  });
-
-  bb.agents.configure(() => ({
-    tools: [
-      "board_list_cards",
-      "board_get_card",
-      "board_create_card",
-      "board_update_card",
-      "board_set_relation",
-      "board_link_card",
-    ],
-    skills: [],
-  }));
 }

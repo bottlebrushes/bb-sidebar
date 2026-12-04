@@ -4,6 +4,9 @@
 /** Realtime channel: payload `{}`. Any board change; clients refetch getBoard. */
 export const BOARD_CHANNEL = "board";
 
+/** Realtime channel: payload `{ cardId }`. A card's header chip changed (its short title arrived). */
+export const CARD_CHIP_CHANNEL = "board-card-chip";
+
 /** Linear's workflow state types; `triage` is folded into `backlog`. */
 export const COLUMN_CATEGORIES = ["backlog", "unstarted", "started", "completed", "canceled"] as const;
 export type ColumnCategory = (typeof COLUMN_CATEGORIES)[number];

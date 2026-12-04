@@ -7,17 +7,11 @@ import type { SidebarProvider } from "../../ProviderGlyph";
 import { projectIconUrl } from "../../project-icons";
 import { relativeTimeLabel } from "../../relative-time";
 import type { BoardCard, boardRpcContract, BoardSnapshot } from "../contract";
-import {
-  buildLayout,
-  cardPassesFilters,
-  cardPinKeys,
-  coveringAncestor,
-  type LayoutCard,
-  type LayoutColumn,
-} from "../layout";
+import { buildLayout, coveringAncestor, type LayoutCard, type LayoutColumn } from "../layout";
+import { cardPassesFilters } from "../card-filters";
 import { threadDisplayTitle } from "../../inbox";
 import { canParkThread } from "../../lifecycle";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/Popover";
+import { ColumnFilter } from "./ColumnFilter";
 import { isSort, useBoardFilters } from "./filters";
 import { CATEGORY_DOT, type SubCardLookup } from "./SubCardList";
 import { BoardCardView, type CardAction } from "./BoardCardView";
@@ -25,6 +19,8 @@ import { ConfirmDialog, PickerDialog, TextDialog } from "./dialogs";
 import { useBoard } from "./useBoard";
 import { CARD_PAGE_PATH } from "./CardPage";
 import { ToolbarSelect } from "./ToolbarSelect";
+import { NewCardForm } from "./NewCardForm";
+import { useColumnMove } from "./useColumnMove";
 
 type Dialog = {
   kind: "block" | "parent" | "duplicate" | "link" | "rename" | "linearProject" | "delete";
@@ -123,11 +119,12 @@ export function BoardView({
             isSettled,
             // `now` only ages settled threads off the board; a refetch is fresh enough.
             now: Date.now(),
-            includeCard: (card) => {
+            // A pinned card shows whoever it is assigned to and whatever its Linear project; the search still applies.
+            includeCard: (card, pinned) => {
               const thread = searching && card.threadId ? threadsById.get(card.threadId) : undefined;
               return cardPassesFilters(card, {
-                assignee: filters.assignee,
-                linearProject: filters.linearProject,
+                assignee: pinned ? "all" : filters.assignee,
+                linearProject: pinned ? "all" : filters.linearProject,
                 viewerId,
                 search,
                 threadTitle: thread ? threadDisplayTitle(thread) : null,
@@ -137,10 +134,12 @@ export function BoardView({
             sort: filters.sort,
             pinnedProjectIds,
             pinnedCardIds: filters.pinnedCards,
+            columnOrder: filters.columnOrder,
           })
         : { columns: [], columnOptions: [] },
     [
       filters.assignee,
+      filters.columnOrder,
       filters.hiddenColumns,
       filters.linearProject,
       filters.pinnedCards,
@@ -159,6 +158,15 @@ export function BoardView({
     ],
   );
   const columns = layout.columns;
+  const columnMove = useColumnMove({
+    projectId,
+    snapshot,
+    keys: layout.columnOptions.map((option) => option.key),
+    savedOrder: filters.columnOrder,
+    saveOrder: filters.setColumnOrder,
+    patch,
+    refresh,
+  });
   const assignees = useMemo(() => {
     const byId = new Map<string, string>();
     for (const card of snapshot?.cards ?? []) {
@@ -266,7 +274,7 @@ export function BoardView({
         openCard(item.card);
         return;
       case "pin":
-        filters.toggleCardPin(cardPinKeys(item.card));
+        filters.toggleCardPin(item);
         return;
       case "startOwn":
         startThread(item.card);
@@ -486,9 +494,12 @@ export function BoardView({
           <section
             key={column.key}
             aria-label={column.name}
-            className="flex h-full w-72 shrink-0 flex-col rounded-lg bg-muted/40"
+            className={cn(
+              "relative flex h-full w-72 shrink-0 flex-col rounded-lg bg-muted/40",
+              columnMove.moving === column.key && "opacity-50",
+            )}
             onDragOver={(event) => {
-              if (!dragging) return;
+              if (columnMove.dragOver(column.key, event) || !dragging) return;
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
               const target = event.target;
@@ -500,11 +511,24 @@ export function BoardView({
               }
             }}
             onDrop={(event) => {
+              if (columnMove.drop(column.key, event)) return;
               event.preventDefault();
               void drop(column, dropTarget?.key === column.key ? dropTarget.index : column.cards.length);
             }}
           >
-            <header className="flex shrink-0 items-center gap-1.5 px-2 pb-1 pt-2 text-xs">
+            {columnMove.dropSide(column.key) ? (
+              <div
+                aria-hidden="true"
+                className={cn(
+                  "pointer-events-none absolute inset-y-0 w-0.5 rounded-full bg-primary",
+                  columnMove.dropSide(column.key) === "before" ? "-left-[5px]" : "-right-[5px]",
+                )}
+              />
+            ) : null}
+            <header
+              {...columnMove.headerProps(column.key)}
+              className="flex shrink-0 cursor-grab items-center gap-1.5 px-2 pb-1 pt-2 text-xs active:cursor-grabbing"
+            >
               <span
                 className="size-2 shrink-0 rounded-full"
                 style={{ backgroundColor: column.color ?? CATEGORY_DOT[column.category] }}
@@ -632,112 +656,8 @@ export function BoardView({
   );
 }
 
-function ColumnFilter({
-  options,
-  onToggle,
-  onShowAll,
-}: {
-  options: Array<{ name: string; hidden: boolean; count: number }>;
-  onToggle(name: string): void;
-  onShowAll(): void;
-}) {
-  const hidden = options.filter((option) => option.hidden);
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="h-6 shrink-0 rounded border border-border bg-background px-1.5 text-[11px] text-foreground hover:bg-accent"
-        >
-          Columns{hidden.length ? ` · ${hidden.length} hidden` : ""}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent aria-label="Columns" className="w-56 p-1">
-        <ul className="flex max-h-80 flex-col overflow-y-auto">
-          {options.map((option) => (
-            <li key={option.name}>
-              <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs hover:bg-accent">
-                <input type="checkbox" checked={!option.hidden} onChange={() => onToggle(option.name)} />
-                <span className="min-w-0 flex-1 truncate">{option.name}</span>
-                <span className="tabular-nums text-muted-foreground">{option.count}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
-        {hidden.length ? (
-          <button
-            type="button"
-            onClick={onShowAll}
-            className="mt-1 w-full rounded px-2 py-1 text-left text-xs text-muted-foreground hover:bg-accent"
-          >
-            Show all columns
-          </button>
-        ) : null}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 function DropLine() {
   return <div aria-hidden="true" className="pointer-events-none my-0.5 h-0.5 rounded-full bg-primary" />;
-}
-
-function NewCardForm({
-  column,
-  projectNames,
-  draft,
-  onChange,
-  onCancel,
-  onSubmit,
-}: {
-  column: LayoutColumn;
-  projectNames: Readonly<Record<string, string>>;
-  draft: { key: string; projectId: string; title: string };
-  onChange(next: { key: string; projectId: string; title: string }): void;
-  onCancel(): void;
-  onSubmit(): Promise<void>;
-}) {
-  const [busy, setBusy] = useState(false);
-  const projectIds = Object.keys(column.columnIdByProject);
-  return (
-    <form
-      className="mx-1.5 mb-1 flex flex-col gap-1 rounded-md border border-ring bg-background p-1.5"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!draft.title.trim() || busy) return;
-        setBusy(true);
-        onSubmit()
-          .catch(() => {})
-          .finally(() => setBusy(false));
-      }}
-    >
-      <input
-        autoFocus
-        aria-label="New card title"
-        placeholder="Card title"
-        value={draft.title}
-        disabled={busy}
-        onChange={(event) => onChange({ ...draft, title: event.target.value })}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel();
-        }}
-        className="w-full bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
-      />
-      {projectIds.length > 1 ? (
-        <ToolbarSelect
-          aria-label="Project for the new card"
-          value={draft.projectId}
-          onChange={(event) => onChange({ ...draft, projectId: event.target.value })}
-        >
-          {projectIds.map((id) => (
-            <option key={id} value={id}>
-              {projectNames[id] ?? id}
-            </option>
-          ))}
-        </ToolbarSelect>
-      ) : null}
-    </form>
-  );
 }
 
 function BoardDialog({

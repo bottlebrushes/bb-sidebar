@@ -92,22 +92,40 @@ describe("mergeProjectOrder", () => {
 });
 describe("sortActiveThreads", () => {
   const rows = [
-    thread({ id: "a", createdAt: 3, updatedAt: 1 }),
-    thread({ id: "b", createdAt: 2, updatedAt: 4 }),
-    thread({ id: "c", createdAt: 1, updatedAt: 4 }),
+    thread({ id: "a", createdAt: 3, updatedAt: 1, latestAttentionAt: 1 }),
+    thread({ id: "b", createdAt: 2, updatedAt: 4, latestAttentionAt: 2 }),
+    thread({ id: "c", createdAt: 1, updatedAt: 4, latestAttentionAt: 3 }),
   ];
+  const none = new Set<string>();
   it("sorts activity ties by creation time without mutating the input", () => {
-    expect(sortActiveThreads(rows, "activity").map((row) => row.id)).toEqual(["b", "c", "a"]);
+    expect(sortActiveThreads(rows, "activity", none).map((row) => row.id)).toEqual(["b", "c", "a"]);
     expect(rows.map((row) => row.id)).toEqual(["a", "b", "c"]);
   });
   it("sorts creation ties by activity", () => {
     const tied = [...rows, thread({ id: "d", createdAt: 3, updatedAt: 5 })];
-    expect(sortActiveThreads(tied, "created").map((row) => row.id)).toEqual(["d", "a", "b", "c"]);
+    expect(sortActiveThreads(tied, "created", none).map((row) => row.id)).toEqual(["d", "a", "b", "c"]);
   });
-  it.each(["manual", "project"] as const)("copies %s order unchanged", (mode) => {
-    const result = sortActiveThreads(rows, mode);
-    expect(result).toEqual(rows);
-    expect(result).not.toBe(rows);
+  // a asks itself, c through a child; b only has older news.
+  const asking = [
+    thread({ id: "a", createdAt: 3, updatedAt: 1, latestAttentionAt: 1, hasPendingInteraction: true }),
+    rows[1],
+    rows[2],
+  ];
+  it.each([
+    ["activity", ["c", "a", "b"]],
+    ["waiting", ["a", "c", "b"]],
+    ["created", ["a", "c", "b"]],
+  ] as const)("puts threads waiting on the user first in %s order", (mode, expected) => {
+    expect(sortActiveThreads(asking, mode, new Set(["c"])).map((row) => row.id)).toEqual(expected);
+  });
+  it("counts a waiting-for-input indicator as asking", () => {
+    const waiting = [rows[0], thread({ ...rows[1], indicator: "waiting-for-input" }), rows[2]];
+    expect(sortActiveThreads(waiting, "waiting", none).map((row) => row.id)).toEqual(["b", "a", "c"]);
+  });
+  it.each(["manual", "project"] as const)("copies %s order unchanged, questions included", (mode) => {
+    const result = sortActiveThreads(asking, mode, new Set(["c"]));
+    expect(result).toEqual(asking);
+    expect(result).not.toBe(asking);
   });
 });
 describe("visibleShelfThreads", () => {

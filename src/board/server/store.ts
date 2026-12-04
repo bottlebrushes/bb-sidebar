@@ -13,84 +13,6 @@ import {
   type ColumnCategory,
 } from "../contract";
 
-export const BOARD_MIGRATIONS = [
-  `CREATE TABLE IF NOT EXISTS board_projects (
-     project_id           TEXT PRIMARY KEY,
-     linear_team_id       TEXT,
-     linear_team_key      TEXT,
-     linear_team_name     TEXT,
-     linear_project_id    TEXT,
-     linear_project_name  TEXT,
-     assignee_scope       TEXT NOT NULL DEFAULT 'anyone'
-                          CHECK (assignee_scope IN ('me', 'anyone')),
-     sync_cursor          TEXT,
-     last_full_sync_at    INTEGER,
-     last_synced_at       INTEGER,
-     sync_error           TEXT
-   )`,
-  `CREATE TABLE IF NOT EXISTS board_columns (
-     id               TEXT PRIMARY KEY,
-     project_id       TEXT NOT NULL,
-     name             TEXT NOT NULL,
-     category         TEXT NOT NULL,
-     position         REAL NOT NULL,
-     linear_state_id  TEXT,
-     color            TEXT
-   )`,
-  `CREATE INDEX IF NOT EXISTS board_columns_project ON board_columns (project_id, position)`,
-  `CREATE TABLE IF NOT EXISTS board_cards (
-     id                   TEXT PRIMARY KEY,
-     project_id           TEXT NOT NULL,
-     column_id            TEXT NOT NULL,
-     title                TEXT NOT NULL,
-     description          TEXT NOT NULL DEFAULT '',
-     position             REAL NOT NULL,
-     thread_id            TEXT UNIQUE,
-     parent_card_id       TEXT,
-     priority             INTEGER NOT NULL DEFAULT 0,
-     linear_issue_id      TEXT UNIQUE,
-     linear_identifier    TEXT,
-     linear_url           TEXT,
-     last_local_write_at  INTEGER NOT NULL DEFAULT 0,
-     created_at           INTEGER NOT NULL,
-     updated_at           INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS board_cards_column ON board_cards (column_id, position)`,
-  `CREATE TABLE IF NOT EXISTS board_relations (
-     blocker_card_id     TEXT NOT NULL,
-     blocked_card_id     TEXT NOT NULL,
-     linear_relation_id  TEXT,
-     PRIMARY KEY (blocker_card_id, blocked_card_id)
-   )`,
-  `ALTER TABLE board_cards ADD COLUMN assignee_id TEXT`,
-  `ALTER TABLE board_cards ADD COLUMN assignee_name TEXT`,
-  // A card duplicates at most one main card (Linear's "duplicate of").
-  `CREATE TABLE IF NOT EXISTS board_duplicates (
-     duplicate_card_id   TEXT PRIMARY KEY,
-     main_card_id        TEXT NOT NULL,
-     linear_relation_id  TEXT
-   )`,
-  // The user's column order for a Linear-linked project: JSON array of Linear state ids; NULL follows Linear.
-  `ALTER TABLE board_projects ADD COLUMN column_order TEXT`,
-  // The open-children set a Done refusal last told a card's thread about, so it is told once per set.
-  `CREATE TABLE IF NOT EXISTS board_done_refusals (
-     card_id      TEXT PRIMARY KEY,
-     open_key     TEXT NOT NULL,
-     notified_at  INTEGER NOT NULL
-   )`,
-  // A project's shipped Linear state ids; NULL means every completed state.
-  `ALTER TABLE board_projects ADD COLUMN shipped_columns TEXT`,
-  `CREATE TABLE IF NOT EXISTS board_pending_archives (
-     card_id       TEXT PRIMARY KEY,
-     thread_id     TEXT NOT NULL,
-     notified_at   INTEGER,
-     requested_at  INTEGER
-   )`,
-  // The Linear project (epic) a card's issue belongs to.
-  `ALTER TABLE board_cards ADD COLUMN linear_project_id TEXT`,
-  `ALTER TABLE board_cards ADD COLUMN linear_project_name TEXT`,
-];
-
 export type AssigneeScope = "me" | "anyone";
 
 export interface ProjectRow {
@@ -107,6 +29,10 @@ export interface ProjectRow {
   sync_error: string | null;
   column_order: string | null;
   shipped_columns: string | null;
+  thread_project_id: string | null;
+  thread_environment_provider_id: string | null;
+  agent_instructions_enabled: number | null;
+  agent_instructions: string | null;
 }
 
 export interface ColumnRow {
@@ -404,6 +330,15 @@ export class BoardStore {
     } else {
       this.db.prepare("UPDATE board_projects SET shipped_columns = NULL WHERE project_id = ?").run(projectId);
     }
+  }
+
+  setCardThreadDefaults(projectId: string, threadProjectId: string | null, environmentProviderId: string | null) {
+    this.project(projectId);
+    this.db
+      .prepare(
+        "UPDATE board_projects SET thread_project_id = ?, thread_environment_provider_id = ? WHERE project_id = ?",
+      )
+      .run(threadProjectId, environmentProviderId, projectId);
   }
 
   pendingArchive(cardId: string) {
@@ -772,18 +707,79 @@ export class BoardStore {
   /** Back to local columns; cards keep their category, Linear ids stay so a relink matches them. */
   unlinkProject(projectId: string) {
     const previous = this.columns(projectId);
+    this.db.transaction(() => this.resetToLocal(projectId, previous))();
+  }
+
+  /** Clear a project's Linear link and give its cards local columns, by the category they had in `previous`. */
+  private resetToLocal(projectId: string, previous: ReadonlyArray<ColumnRow>) {
+    this.db
+      .prepare(
+        `UPDATE board_projects SET linear_team_id = NULL, linear_team_key = NULL, linear_team_name = NULL,
+         linear_project_id = NULL, linear_project_name = NULL, sync_cursor = NULL,
+         last_full_sync_at = NULL, sync_error = NULL
+       WHERE project_id = ?`,
+      )
+      .run(projectId);
+    this.db.prepare("DELETE FROM board_columns WHERE project_id = ?").run(projectId);
+    this.insertColumns(projectId, DEFAULT_LOCAL_COLUMNS);
+    this.remapOrphans(projectId, previous);
+  }
+
+  /**
+   * Move a project's Linear link to an unlinked project: its columns, its
+   * Linear cards with their thread links, and its link settings. The target's
+   * own cards move onto the Linear columns by category; the source keeps its
+   * local cards on fresh local columns.
+   */
+  moveLinearLink(fromId: string, toId: string) {
+    if (fromId === toId) throw new BoardError("Move the Linear link to a different project");
+    const from = this.project(fromId);
+    if (!this.isLinked(from)) throw new BoardError(`${fromId} is not linked to Linear`);
+    if (this.isLinked(this.project(toId))) throw new BoardError(`${toId} is already linked to Linear`);
+    const fromColumns = this.columns(fromId);
+    const toColumns = this.columns(toId);
     this.db.transaction(() => {
       this.db
         .prepare(
-          `UPDATE board_projects SET linear_team_id = NULL, linear_team_key = NULL, linear_team_name = NULL,
-           linear_project_id = NULL, linear_project_name = NULL, sync_cursor = NULL,
-           last_full_sync_at = NULL, sync_error = NULL
+          `UPDATE board_projects SET linear_team_id = ?, linear_team_key = ?, linear_team_name = ?,
+           linear_project_id = ?, linear_project_name = ?, assignee_scope = ?, sync_cursor = ?,
+           last_full_sync_at = ?, last_synced_at = ?, sync_error = ?, column_order = ?, shipped_columns = ?,
+           thread_project_id = ?, thread_environment_provider_id = ?, agent_instructions_enabled = ?, agent_instructions = ?
          WHERE project_id = ?`,
         )
-        .run(projectId);
-      this.db.prepare("DELETE FROM board_columns WHERE project_id = ?").run(projectId);
-      this.insertColumns(projectId, DEFAULT_LOCAL_COLUMNS);
-      this.remapOrphans(projectId, previous);
+        .run(
+          from.linear_team_id,
+          from.linear_team_key,
+          from.linear_team_name,
+          from.linear_project_id,
+          from.linear_project_name,
+          from.assignee_scope,
+          from.sync_cursor,
+          from.last_full_sync_at,
+          from.last_synced_at,
+          from.sync_error,
+          from.column_order,
+          from.shipped_columns,
+          // Card threads that started in the target now start in their own project.
+          from.thread_project_id === toId ? null : from.thread_project_id,
+          from.thread_environment_provider_id,
+          from.agent_instructions_enabled,
+          from.agent_instructions,
+          toId,
+        );
+      this.db.prepare("DELETE FROM board_columns WHERE project_id = ?").run(toId);
+      this.db.prepare("UPDATE board_columns SET project_id = ? WHERE project_id = ?").run(toId, fromId);
+      this.db
+        .prepare("UPDATE board_cards SET project_id = ? WHERE project_id = ? AND linear_issue_id IS NOT NULL")
+        .run(toId, fromId);
+      this.remapOrphans(toId, toColumns);
+      this.db
+        .prepare(
+          `UPDATE board_projects SET column_order = NULL, shipped_columns = NULL, thread_project_id = NULL,
+           thread_environment_provider_id = NULL, agent_instructions_enabled = NULL, agent_instructions = NULL WHERE project_id = ?`,
+        )
+        .run(fromId);
+      this.resetToLocal(fromId, fromColumns);
     })();
   }
 
@@ -997,6 +993,10 @@ export class BoardStore {
       lastSyncedAt: row.last_synced_at,
       syncError: row.sync_error,
       shippedStateIds: row.shipped_columns === null ? null : this.shippedStateIds(row.project_id),
+      threadProjectId: row.thread_project_id,
+      threadEnvironmentProviderId: row.thread_environment_provider_id,
+      agentInstructionsEnabled: row.agent_instructions_enabled === null ? null : row.agent_instructions_enabled === 1,
+      agentInstructions: row.agent_instructions,
     };
   }
 
