@@ -435,6 +435,7 @@ function CardMenu({
             </Item>
           ) : null}
           {linkThread ? <CopyThreadLinkItem thread={linkThread} /> : null}
+          {item.thread ? <ReadStateItem thread={item.thread} /> : null}
           {!item.virtual ? (
             <Item icon="Edit" onSelect={() => onAction({ kind: "rename" })}>
               Rename…
@@ -464,16 +465,31 @@ function CardMenu({
   );
 }
 
+/** The thread as bb filed it: the sidebar may sort a thread under another project, bb's actions use its own. */
+function useHostThread(thread: PluginSidebarThread) {
+  const { threads } = useSidebarThreads();
+  return threads.find((candidate) => candidate.id === thread.id) ?? thread;
+}
+
 /** bb's own Copy link action for the thread the card opens: same URL, toasts and errors as the list's. */
 function CopyThreadLinkItem({ thread }: { thread: PluginSidebarThread }) {
-  const { threads } = useSidebarThreads();
-  // The sidebar may file a thread under another project; bb's link uses the one it was created in.
-  const hostThread = threads.find((candidate) => candidate.id === thread.id) ?? thread;
-  const [copyLink] = useThreadActions(hostThread, { keys: ["bb--core/copyLink"] });
+  const [copyLink] = useThreadActions(useHostThread(thread), { keys: ["bb--core/copyLink"] });
   if (!copyLink) return null;
   return (
     <Item icon="CopyLink" onSelect={() => void copyLink.action.run()}>
       Copy thread link
+    </Item>
+  );
+}
+
+/** bb's own read toggle for the card's thread, the list's Mark read / Mark unread. */
+function ReadStateItem({ thread }: { thread: PluginSidebarThread }) {
+  const hostThread = useHostThread(thread);
+  const [read] = useThreadActions(hostThread, { keys: ["bb--core/read"] });
+  if (!read) return null;
+  return (
+    <Item icon={hostThread.isUnread ? "MailOpen" : "Mail"} onSelect={() => void read.action.run()}>
+      {hostThread.isUnread ? "Mark read" : "Mark unread"}
     </Item>
   );
 }
