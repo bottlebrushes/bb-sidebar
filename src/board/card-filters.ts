@@ -18,9 +18,23 @@ export function assigneeMatches(card: BoardCard, filter: AssigneeFilter, viewerI
 /** "all", "none" (cards outside any Linear project), or `project:<linear project id>`. */
 export type LinearProjectFilter = string;
 
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether `term` occurs in `text` at the start of a word, so "ant" finds
+ * "Anthropic" and not "want". A term that begins with punctuation matches anywhere.
+ */
+function startsWord(text: string, term: string): boolean {
+  if (!WORD_CHAR.test(term.charAt(0))) return text.includes(term);
+  for (let at = text.indexOf(term); at !== -1; at = text.indexOf(term, at + 1)) {
+    if (at === 0 || !WORD_CHAR.test(text.charAt(at - 1))) return true;
+  }
+  return false;
+}
+
 /**
  * Whether a card matches a board search: every whitespace-separated term,
- * case-insensitive, appears in its Linear id, title, description, Linear
+ * case-insensitive, starts a word in its Linear id, title, description, Linear
  * project name, or its thread's title. A blank query matches everything.
  */
 export function cardMatchesSearch(card: BoardCard, query: string, threadTitle: string | null = null): boolean {
@@ -30,7 +44,7 @@ export function cardMatchesSearch(card: BoardCard, query: string, threadTitle: s
     .filter(Boolean)
     .join("\n")
     .toLowerCase();
-  return terms.every((term) => haystack.includes(term));
+  return terms.every((term) => startsWord(haystack, term));
 }
 
 /** Whether a card is drawn: it passes the assignee and Linear project filters and matches the search. */

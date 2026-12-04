@@ -397,13 +397,20 @@ describe("cardMatchesSearch", () => {
     linear: { issueId: "i1", identifier: "TRA-2660", url: "u" },
   });
 
-  it("needs every term somewhere in the id, title, description or thread title", () => {
+  it("needs every term to start a word in the id, title, description or thread title", () => {
     expect(cardMatchesSearch(issue, "tra-2660")).toBe(true);
     expect(cardMatchesSearch(issue, "2660")).toBe(true);
     expect(cardMatchesSearch(issue, "CAMPAIGNS lead list")).toBe(true);
     expect(cardMatchesSearch(issue, "campaigns sender")).toBe(false);
     expect(cardMatchesSearch(issue, "sender", "Fix sender limits")).toBe(true);
     expect(cardMatchesSearch(issue, "   ")).toBe(true);
+    expect(cardMatchesSearch(issue, "camp lea")).toBe(true);
+    // Mid-word hits made a short query match nearly every card with a description.
+    expect(cardMatchesSearch(issue, "paign")).toBe(false);
+    expect(cardMatchesSearch(issue, "ant", "They want a tenant variant")).toBe(false);
+    expect(cardMatchesSearch(issue, "ant", "Anthropic options research")).toBe(true);
+    expect(cardMatchesSearch(issue, "ten", "Check foreign_tenant_row")).toBe(true);
+    expect(cardMatchesSearch(issue, "-2660")).toBe(true);
   });
 });
 
