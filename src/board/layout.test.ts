@@ -589,6 +589,26 @@ describe("priority sort", () => {
     expect(ids(columns.find((column) => column.name === "In Progress")!.cards)).toEqual(["idle", "handled"]);
   });
 
+  it("draws matches in hidden columns while revealing, and only hidden columns that hold one", () => {
+    const { columns, columnOptions } = buildLayout({
+      snapshot: snapshot({
+        columns: localColumns("p"),
+        cards: [card("match", "p:Done", 1), card("other", "p:Backlog", 1)],
+      }),
+      threads: [],
+      projectId: "p",
+      projectNames: {},
+      isSettled: () => false,
+      now: 2_000,
+      includeCard: (entry) => entry.id === "match",
+      hiddenColumns: new Set(["done", "backlog"]),
+      revealHiddenCards: true,
+    });
+    expect(columns.map((column) => column.name)).toEqual(["Todo", "In Progress", "Done"]);
+    expect(ids(columns.find((column) => column.name === "Done")!.cards)).toEqual(["match"]);
+    expect(columnOptions.filter((option) => option.hidden).map((option) => option.name)).toEqual(["Backlog", "Done"]);
+  });
+
   it("sorts an idle thread that something will wake with the running ones, until it has waited 48 hours", () => {
     const idle = { workflows: 0, backgroundAgents: 0, backgroundCommands: 0, planMode: 0, goals: 0 };
     const hour = 3_600_000;

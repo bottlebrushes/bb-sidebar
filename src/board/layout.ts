@@ -1,12 +1,13 @@
 // Turns the board snapshot plus the sidebar's threads into the columns the
 // board draws. Pure, so the ordering rules are tested without React.
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import type { BoardCard, BoardColumn, BoardRelation, BoardSnapshot, ColumnCategory } from "./contract";
-import { filterByProjects, threadDisplayTitle } from "../inbox";
+import type { BoardCard, BoardRelation, BoardSnapshot, ColumnCategory } from "./contract";
+import { filterByProjects } from "../inbox";
 import { isThreadWorking } from "../lifecycle";
 import { sortPinnedThreads } from "../pinned-order";
 import { applyColumnOrder } from "./column-order";
 import { waitAge } from "./model";
+import { VIRTUAL_PREFIX, virtualCards } from "./virtual-cards";
 
 const CATEGORY_RANK: Record<ColumnCategory, number> = {
   backlog: 0,
@@ -15,9 +16,6 @@ const CATEGORY_RANK: Record<ColumnCategory, number> = {
   completed: 3,
   canceled: 4,
 };
-
-/** UI id of a thread that has no stored card yet. */
-const VIRTUAL_PREFIX = "thread:";
 
 export interface LayoutCard {
   card: BoardCard;
@@ -95,6 +93,11 @@ interface LayoutInput {
   includeCard?(card: BoardCard, pinned: boolean): boolean;
   /** Lowercase column names to leave off the board. */
   hiddenColumns?: ReadonlySet<string>;
+  /**
+   * Draw every card `includeCard` keeps in hidden columns too (a search): a
+   * hidden column then appears only when it holds one.
+   */
+  revealHiddenCards?: boolean;
   /** Card order within a column; defaults to the board's own order. */
   sort?: CardSort;
   /**
@@ -146,60 +149,6 @@ interface BoardLayout {
   columns: LayoutColumn[];
   /** Every column in view, hidden ones included, in board order: for the column filter and column moves. */
   columnOptions: Array<{ key: string; name: string; hidden: boolean; count: number }>;
-}
-
-/** Days a settled thread stays on the board, like a finished Linear issue. */
-const SETTLED_THREAD_DAYS = 14;
-
-/**
- * Cards for threads that have none. An open thread sits in the project's
- * first "started" column; a settled one in its last "completed" column (a
- * Linear team's Done, after states like Staging) until it has been quiet for
- * SETTLED_THREAD_DAYS.
- */
-function virtualCards(
-  snapshot: BoardSnapshot,
-  threads: readonly PluginSidebarThread[],
-  isSettled: (thread: PluginSidebarThread) => boolean,
-  now: number,
-): BoardCard[] {
-  const carded = new Set(snapshot.cards.flatMap((card) => (card.threadId ? [card.threadId] : [])));
-  const columnsByProject = new Map<string, BoardColumn[]>();
-  for (const column of snapshot.columns) {
-    const list = columnsByProject.get(column.projectId) ?? [];
-    list.push(column);
-    columnsByProject.set(column.projectId, list);
-  }
-  const cards: BoardCard[] = [];
-  for (const thread of threads) {
-    if (thread.isArchived || thread.parentThreadId || carded.has(thread.id)) continue;
-    const settled = isSettled(thread);
-    if (settled && now - thread.updatedAt > SETTLED_THREAD_DAYS * 86_400_000) continue;
-    const columns = [...(columnsByProject.get(thread.projectId) ?? [])].sort((a, b) => a.position - b.position);
-    const column =
-      (settled
-        ? [...columns].reverse().find((candidate) => candidate.category === "completed")
-        : columns.find((candidate) => candidate.category === "started")) ?? columns[0];
-    if (!column) continue;
-    cards.push({
-      id: `${VIRTUAL_PREFIX}${thread.id}`,
-      projectId: thread.projectId,
-      columnId: column.id,
-      title: threadDisplayTitle(thread),
-      description: "",
-      // After every stored card, newest thread first.
-      position: Number.MAX_SAFE_INTEGER - thread.createdAt / 1000,
-      threadId: thread.id,
-      parentCardId: null,
-      priority: 0,
-      linear: null,
-      linearProject: null,
-      assignee: null,
-      createdAt: thread.createdAt,
-      updatedAt: thread.updatedAt,
-    });
-  }
-  return cards;
 }
 
 /**
@@ -327,7 +276,9 @@ export function buildLayout(input: LayoutInput): BoardLayout {
       (input.includeCard?.(card, isPinned(card)) ?? true),
   );
   const isHiddenCard = (card: BoardCard) =>
-    !isPinned(card) && hidden.has(columnsById.get(card.columnId)?.name.trim().toLowerCase() ?? "");
+    !input.revealHiddenCards &&
+    !isPinned(card) &&
+    hidden.has(columnsById.get(card.columnId)?.name.trim().toLowerCase() ?? "");
   const shown = new Set(inScope.filter((card) => !isHiddenCard(card)).map((card) => card.id));
   // A sub-item lives under its parent card (the sub-item list) whenever any
   // ancestor is on screen; it gets its own place only when none is. A pinned
@@ -490,8 +441,10 @@ export function buildLayout(input: LayoutInput): BoardLayout {
     hidden: isHidden(group),
     count: group.cards.length,
   }));
-  // A hidden column still shows its pinned cards, and only those.
-  for (const group of ordered) if (isHidden(group)) group.cards = group.cards.filter((item) => item.pinned);
+  // A hidden column still shows its pinned cards, and only those (all its cards while revealing).
+  if (!input.revealHiddenCards) {
+    for (const group of ordered) if (isHidden(group)) group.cards = group.cards.filter((item) => item.pinned);
+  }
   return {
     columns: ordered.filter((group) => !isHidden(group) || group.cards.length > 0),
     columnOptions,

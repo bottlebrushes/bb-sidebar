@@ -131,6 +131,8 @@ export function BoardView({
               });
             },
             hiddenColumns: filters.hiddenColumns,
+            // A search finds cards in hidden columns too.
+            revealHiddenCards: searching,
             sort: filters.sort,
             pinnedProjectIds,
             pinnedCardIds: filters.pinnedCards,
