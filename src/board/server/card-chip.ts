@@ -2,9 +2,6 @@
 // straight from the board, so the chip and the board cannot disagree. Long
 // titles get a short AI label (Claude Haiku through the Account Pooler), and
 // `GET /linear-upload` proxies Linear's login-only attachments with the API key.
-import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import type { BoardCard, BoardColumn, ChipCard } from "../contract";
@@ -23,9 +20,35 @@ Reply with only the label.`;
 const messageResponseSchema = z.object({
   content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
 });
-/** Account Pooler machine token, written by the account-pool plugin. */
-const hubTokenSchema = z.object({ value: z.string().min(32) });
+const ACCOUNT_POOL_ROUTE_METHOD = "account-pool.v1.route";
+const accountPoolRouteSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("routed"),
+      baseUrl: z.string().url(),
+      token: z.string().min(1),
+    })
+    .strict(),
+  z.object({ kind: z.literal("unavailable") }).strict(),
+]);
+type AccountPoolRoute = z.infer<typeof accountPoolRouteSchema>;
 const shortTitleCacheSchema = z.object({ title: z.string(), short: z.string() });
+
+async function accountPoolRoute(bb: BbPluginApi): Promise<AccountPoolRoute | undefined> {
+  const found = (
+    await bb.sdk.plugins.experimental_discoverRpc({
+      method: ACCOUNT_POOL_ROUTE_METHOD,
+    })
+  )[0];
+  if (!found) return undefined;
+  return bb.sdk.plugins.callRpc({
+    pluginId: found.pluginId,
+    method: ACCOUNT_POOL_ROUTE_METHOD,
+    input: { api: "anthropic-messages" },
+    outputSchema: accountPoolRouteSchema,
+    signal: AbortSignal.timeout(10_000),
+  });
+}
 
 export interface CardChip {
   chipCard(input: { threadId?: string; cardId?: string; projectId: string }): Promise<ChipCard>;
@@ -38,20 +61,15 @@ export function createCardChip(
   threadLinks: ThreadLinks,
   linear: { apiKey(): Promise<string | null>; viewerId(): Promise<string | null> },
 ): CardChip {
-  async function poolerToken(): Promise<string> {
-    const dir = join(homedir(), ".bb/plugins/account-pool/secrets/accounts");
-    const file = (await readdir(dir)).find((name) => name.startsWith("hub-token-"));
-    if (!file) throw new Error("No Account Pooler hub token on this machine.");
-    return hubTokenSchema.parse(JSON.parse(await readFile(join(dir, file), "utf8"))).value;
-  }
-
   async function summarizeTitle(title: string): Promise<string> {
-    const res = await fetch(`${bb.server.loopbackBaseUrl}/api/v1/plugins/account-pool/http/v1/messages`, {
+    const route = await accountPoolRoute(bb);
+    if (!route || route.kind === "unavailable") throw new Error("No Claude subscription available.");
+    const res = await fetch(`${route.baseUrl.replace(/\/+$/u, "")}/v1/messages`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "anthropic-version": "2023-06-01",
-        "x-bb-account-pool-token": await poolerToken(),
+        Authorization: `Bearer ${route.token}`,
       },
       body: JSON.stringify({
         model: SHORT_TITLE_MODEL,
