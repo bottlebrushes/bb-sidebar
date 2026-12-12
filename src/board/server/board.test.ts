@@ -4,7 +4,8 @@ import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/tes
 import plugin from "../../server";
 import type { BoardCard, BoardSnapshot } from "../contract";
 import { identifierFromBranch, statesToColumns, type LinearIssue } from "./linear";
-import { BOARD_MIGRATIONS, BoardStore, positionBefore } from "./store";
+import { BOARD_MIGRATIONS } from "./migrations";
+import { BoardStore, positionBefore } from "./store";
 import { applyIssues } from "./sync";
 
 function memoryStore(now = () => 1_000_000) {
@@ -709,10 +710,9 @@ describe("board RPC and agent tools", () => {
     expect(after.find((candidate) => candidate.id === waiting.id)!.columnId).toBe(todo.id);
   });
 
-  it("keeps each thread's board card and Linear Card chip on the same issue", async () => {
+  it("links threads to cards, remembers the link across archive, and keeps an unlink", async () => {
     let next = 0;
     const firstMessages: Record<string, string> = {};
-    const chips: Record<string, { identifier?: string; unlinked?: boolean }> = {};
     const { harness, board } = await load({
       threads: {
         events: {
@@ -720,21 +720,6 @@ describe("board RPC and agent tools", () => {
             firstMessages[threadId]
               ? [{ type: "client/turn/requested", data: { input: [{ type: "text", text: firstMessages[threadId] }] } }]
               : [],
-        },
-        getPluginMetadata: async ({ threadId }: { threadId: string }) => chips[threadId] ?? {},
-        updatePluginMetadata: async ({
-          threadId,
-          set,
-          remove,
-        }: {
-          threadId: string;
-          set?: object;
-          remove?: string[];
-        }) => {
-          const value: Record<string, unknown> = { ...chips[threadId], ...set };
-          for (const key of remove ?? []) delete value[key];
-          chips[threadId] = value;
-          return value;
         },
       },
       linear: ({ query }) => {
@@ -783,36 +768,100 @@ describe("board RPC and agent tools", () => {
     };
     const threadOf = async (cardId: string) =>
       (await board()).cards.find((candidate) => candidate.id === cardId)!.threadId;
+    const chipOf = (threadId: string) => harness.behavior.callRpc("chipCard", { threadId, projectId: "p" });
     // A subthread names its sub-item anywhere; a mention below the first line links nothing.
     await emit("thr_stray", `Tidy the logs\n\nRelated: ${elsewhere.linear!.identifier}`);
     await emit("thr_sub", `You own Linear ${epic.linear!.identifier} work: ${sub.linear!.identifier} ("Sub-item")`);
     await vi.waitFor(async () => expect(await threadOf(sub.id)).toBe("thr_sub"));
-    expect(chips.thr_sub).toEqual({ identifier: sub.linear!.identifier });
     expect(await threadOf(elsewhere.id)).toBeNull();
-    // Any thread whose first message opens with an issue gets that card, and the chip matches.
+    // Any thread whose first message opens with an issue gets that card, and its chip shows it.
     await emit("thr_own", `Own and finish PR 12 (Linear ${elsewhere.linear!.identifier})`, null);
     await vi.waitFor(async () => expect(await threadOf(elsewhere.id)).toBe("thr_own"));
-    expect(chips.thr_own).toEqual({ identifier: elsewhere.linear!.identifier });
-    // A chip pointing elsewhere is overwritten by the board when its card is taken...
-    chips.thr_own = { identifier: sub.linear!.identifier };
-    await emit("thr_own", "", null);
-    await vi.waitFor(() => expect(chips.thr_own).toEqual({ identifier: elsewhere.linear!.identifier }));
-    // ...and moves the board link when the chip's card is free; unlinking the chip unlinks the card.
+    expect(await chipOf("thr_own")).toMatchObject({ status: "card", card: { id: elsewhere.id } });
+    // Changing the chip's card replaces the thread's card only when asked to.
     const spare = await create("Spare");
-    chips.thr_own = { identifier: spare.linear!.identifier };
-    await emit("thr_own", "", null);
-    await vi.waitFor(async () => expect(await threadOf(spare.id)).toBe("thr_own"));
+    await expect(harness.behavior.callRpc("linkThread", { cardId: spare.id, threadId: "thr_own" })).rejects.toThrow(
+      "already linked",
+    );
+    await harness.behavior.callRpc("linkThread", { cardId: spare.id, threadId: "thr_own", replace: true });
+    expect(await threadOf(spare.id)).toBe("thr_own");
     expect(await threadOf(elsewhere.id)).toBeNull();
-    // Archiving the thread frees its card; working again after unarchiving relinks it through the chip.
+    // Archiving frees the card; working again relinks the chosen card, not the one the first message names.
     await harness.behavior.emitThreadEvent("thread.archived", {
       thread: makeThreadResponse({ id: "thr_own", projectId: "p", archivedAt: 1 }),
     });
     await vi.waitFor(async () => expect(await threadOf(spare.id)).toBeNull());
     await emit("thr_own", "", null);
     await vi.waitFor(async () => expect(await threadOf(spare.id)).toBe("thr_own"));
-    chips.thr_own = { unlinked: true };
+    // An unlink sticks: the first message no longer links the thread, and its chip offers a card.
+    await harness.behavior.callRpc("linkThread", { cardId: spare.id, threadId: null });
     await emit("thr_own", "", null);
-    await vi.waitFor(async () => expect(await threadOf(spare.id)).toBeNull());
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await threadOf(elsewhere.id)).toBeNull();
+    expect(await chipOf("thr_own")).toEqual({ status: "none" });
+  });
+
+  it("keeps a linked card and its thread on one title, starting from the Linear title", async () => {
+    const titles: Record<string, string | null> = { thr_review: "Review Qualification Queue Scaling PR" };
+    const { harness, calls, board } = await load({
+      threads: {
+        get: async ({ threadId }: { threadId: string }) =>
+          makeThreadResponse({ id: threadId, projectId: "p", title: titles[threadId] ?? null }),
+        update: async ({ threadId, title }: { threadId: string; title?: string | null }) => {
+          titles[threadId] = title ?? null;
+          return makeThreadResponse({ id: threadId, projectId: "p", title: title ?? null });
+        },
+      },
+      linear: ({ query }) => {
+        if (query.includes("team(id:"))
+          return { team: { id: "t", key: "TRA", name: "traxy", states: { nodes: TRA_STATES } } };
+        if (query.includes("issues("))
+          return { issues: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } };
+        if (query.includes("viewer")) return { viewer: { id: "user_me", name: "Daniel" } };
+        if (query.includes("issueCreate")) {
+          return {
+            issueCreate: {
+              success: true,
+              issue: { id: "iss_1", identifier: "TRA-1", url: "https://linear.app/i/TRA-1", sortOrder: 1 },
+            },
+          };
+        }
+        if (query.includes("issueUpdate")) return { issueUpdate: { success: true } };
+        return undefined;
+      },
+    });
+    await harness.behavior.callRpc("setProjectLinear", {
+      projectId: "p",
+      linear: { teamId: "t", linearProjectId: null, assignee: "me" },
+    });
+    const todo = (await board()).columns.find((column) => column.name === "Todo")!;
+    const card = (await harness.behavior.callRpc("createCard", {
+      projectId: "p",
+      title: "Queue hotfix",
+      columnId: todo.id,
+    })) as BoardCard;
+    const titleOf = async () => (await board()).cards.find((candidate) => candidate.id === card.id)!.title;
+    const linearTitles = () =>
+      calls
+        .filter((call) => call.query.includes("issueUpdate"))
+        .map(({ variables: { input } }) =>
+          input && typeof input === "object" && "title" in input ? input.title : undefined,
+        );
+    // Linking names the thread after the Linear issue.
+    await harness.behavior.callRpc("linkThread", { cardId: card.id, threadId: "thr_review" });
+    expect(titles.thr_review).toBe("Queue hotfix");
+    expect(linearTitles()).toEqual([]);
+    // Renaming the thread renames the card and its issue.
+    titles.thr_review = "Queue scaling hotfix";
+    await harness.behavior.emitThreadEvent("thread.active", {
+      thread: makeThreadResponse({ id: "thr_review", projectId: "p", status: "active", title: titles.thr_review }),
+    });
+    await vi.waitFor(async () => expect(await titleOf()).toBe("Queue scaling hotfix"));
+    expect(linearTitles()).toEqual(["Queue scaling hotfix"]);
+    // Renaming the card renames the thread.
+    await harness.behavior.callRpc("updateCard", { cardId: card.id, title: "Queue hotfix v2" });
+    expect(titles.thr_review).toBe("Queue hotfix v2");
+    expect(linearTitles()).toEqual(["Queue scaling hotfix", "Queue hotfix v2"]);
   });
 
   it("refuses Done for a card with open sub-items from the CLI and agent tool, telling its own thread once", async () => {

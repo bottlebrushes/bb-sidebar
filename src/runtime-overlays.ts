@@ -89,12 +89,14 @@ export const STALL_AFTER_MS = 30_000;
 /**
  * Classifies threads, remembering in `queuedSince` when each idle-with-queue
  * thread was first seen so a queue that is about to drain is not reported as
- * stalled.
+ * stalled. A thread whose queue holds only messages scheduled for later
+ * (`scheduledOnly`) is waiting on purpose, not stuck.
  */
 export function threadStates(
   threads: readonly ThreadRuntimeRow[],
   now: number,
   queuedSince: Map<string, number>,
+  scheduledOnly: ReadonlySet<string> = new Set(),
 ): ThreadState[] {
   const states: ThreadState[] = [];
   const queuedNow = new Set<string>();
@@ -105,7 +107,11 @@ export function threadStates(
       states.push({ threadId: thread.id, kind: displayStatus, stalled: false, graceExpiresAt });
       continue;
     }
-    if ((displayStatus === "idle" || displayStatus === "error") && thread.queuedWork !== "none") {
+    if (
+      (displayStatus === "idle" || displayStatus === "error") &&
+      thread.queuedWork !== "none" &&
+      !(thread.queuedWork === "waiting" && scheduledOnly.has(thread.id))
+    ) {
       queuedNow.add(thread.id);
       const since = queuedSince.get(thread.id) ?? now;
       queuedSince.set(thread.id, since);

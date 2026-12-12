@@ -9,12 +9,14 @@ export { default as ArrowUp01Icon } from "@hugeicons/core-free-icons/ArrowUp01Ic
 export { default as ArrowUpDownIcon } from "@hugeicons/core-free-icons/ArrowUpDownIcon";
 export { default as BrushCleaningIcon } from "@hugeicons/core-free-icons/BrushCleaningIcon";
 export { default as Calendar03Icon } from "@hugeicons/core-free-icons/Calendar03Icon";
+export { default as Cancel01Icon } from "@hugeicons/core-free-icons/Cancel01Icon";
 export { default as CancelCircleIcon } from "@hugeicons/core-free-icons/CancelCircleIcon";
 export { default as Car05Icon } from "@hugeicons/core-free-icons/Car05Icon";
 export { default as CheckListIcon } from "@hugeicons/core-free-icons/CheckListIcon";
 export { default as Clock01Icon } from "@hugeicons/core-free-icons/Clock01Icon";
 export { default as ComputerIcon } from "@hugeicons/core-free-icons/ComputerIcon";
 export { default as ComputerTerminal01Icon } from "@hugeicons/core-free-icons/ComputerTerminal01Icon";
+export { default as CopyLinkIcon } from "@hugeicons/core-free-icons/CopyLinkIcon";
 export { default as Mail01Icon } from "@hugeicons/core-free-icons/Mail01Icon";
 export { default as MailOpen01Icon } from "@hugeicons/core-free-icons/MailOpen01Icon";
 export { default as Edit02Icon } from "@hugeicons/core-free-icons/Edit02Icon";
@@ -23,6 +25,7 @@ export { default as FolderGitIcon } from "@hugeicons/core-free-icons/FolderGitIc
 export { default as GitBranchIcon } from "@hugeicons/core-free-icons/GitBranchIcon";
 export { default as GitPullRequestIcon } from "@hugeicons/core-free-icons/GitPullRequestIcon";
 export { default as HelpCircleIcon } from "@hugeicons/core-free-icons/HelpCircleIcon";
+export { default as HourglassIcon } from "@hugeicons/core-free-icons/HourglassIcon";
 export { default as Link01Icon } from "@hugeicons/core-free-icons/Link01Icon";
 export { default as LinkSquare02Icon } from "@hugeicons/core-free-icons/LinkSquare02Icon";
 export { default as Notification01Icon } from "@hugeicons/core-free-icons/Notification01Icon";

@@ -14,20 +14,25 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "../../lib/toast";
 import type { boardRpcContract, BoardCard } from "../contract";
+import { DraftLinearCardChip } from "./LinearCardChip";
 import { useBoard } from "./useBoard";
 
 export const CARD_PAGE_PATH = "card";
 
 /**
- * bb's git worktree environment from the project's default branch, the same
- * provider and input bb's own compose screen uses. The pinned SDK typings
- * predate provider environments, so the running bb's shape is cast here.
+ * Where a card's thread starts: the board project's chosen environment
+ * provider (e.g. boxes-dev, with its own empty inputs), else bb's git worktree
+ * from the project's default branch, the same provider and input bb's own
+ * compose screen uses. The pinned SDK typings predate provider environments,
+ * so the running bb's shape is cast here.
  */
-const CARD_THREAD_ENVIRONMENT = {
-  type: "provider",
-  environmentProviderId: "git-worktree",
-  inputs: { branch: { kind: "default" } },
-} as unknown as NonNullable<ComponentProps<typeof NewThreadComposer>["defaultEnvironment"]>;
+function cardThreadEnvironment(environmentProviderId: string | null) {
+  return {
+    type: "provider",
+    environmentProviderId: environmentProviderId ?? "git-worktree",
+    inputs: environmentProviderId === null ? { branch: { kind: "default" } } : {},
+  } as unknown as NonNullable<ComponentProps<typeof NewThreadComposer>["defaultEnvironment"]>;
+}
 
 function useCard(cardId: string): { card: BoardCard | null; loaded: boolean } {
   const { snapshot } = useBoard();
@@ -37,15 +42,11 @@ function useCard(cardId: string): { card: BoardCard | null; loaded: boolean } {
   };
 }
 
-/**
- * Where the Linear Card plugin puts its header chip for this card's issue.
- * Its app portals the chip into any element carrying `data-linear-card-draft`
- * (the issue) and `data-project-id`; without that plugin this stays empty.
- */
+/** The card's Linear chip on the title bar, as its thread's header will show it. */
 export function CardPageHeader({ subPath }: PluginNavPanelProps) {
   const { card } = useCard(subPath);
   if (!card?.linear) return null;
-  return <span className="contents" data-linear-card-draft={card.linear.identifier} data-project-id={card.projectId} />;
+  return <DraftLinearCardChip cardId={card.id} projectId={card.projectId} />;
 }
 
 export function CardPage({ subPath }: PluginNavPanelProps) {
@@ -76,6 +77,7 @@ export function CardPage({ subPath }: PluginNavPanelProps) {
 function CardComposer({ card }: { card: BoardCard }) {
   const rpc = useRpc<typeof boardRpcContract>();
   const navigate = useBbNavigate();
+  const boardProject = useBoard().snapshot?.projects.find((project) => project.projectId === card.projectId);
   const [prompt, setPrompt] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -106,12 +108,14 @@ function CardComposer({ card }: { card: BoardCard }) {
     <div className="mx-auto flex h-full w-full max-w-3xl flex-col px-6 py-6">
       {prompt === null ? null : (
         <NewThreadComposer
-          defaultProjectId={card.projectId}
+          // A project can start its card threads elsewhere, e.g. Linear cards
+          // filed against one repo but worked in a monorepo.
+          defaultProjectId={boardProject?.threadProjectId ?? card.projectId}
           // Unseeded, this composer picks the shared project checkout, so two
           // card threads fight over one directory ("Workspace is being
           // prepared by another thread"). Each card thread gets its own
-          // worktree from the default branch, like bb's own compose screen.
-          defaultEnvironment={CARD_THREAD_ENVIRONMENT}
+          // worktree or provider environment.
+          defaultEnvironment={cardThreadEnvironment(boardProject?.threadEnvironmentProviderId ?? null)}
           initialPrompt={prompt}
           draftKey={`board-card:${card.id}`}
           focusRequest={1}

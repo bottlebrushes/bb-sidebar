@@ -38,6 +38,7 @@ export const STORAGE_KEYS = {
   boardHiddenColumns: { key: "bb-sidebar:board-hidden-columns:v1", evictionPriority: 86.2 },
   boardSort: { key: "bb-sidebar:board-sort:v1", evictionPriority: 86.3 },
   boardPinnedCards: { key: "bb-sidebar:board-pinned-cards:v1", evictionPriority: 86.4 },
+  boardColumnOrder: { key: "bb-sidebar:board-column-order:v1", evictionPriority: 86.5 },
 } as const;
 
 /** bb's composer draft for a "New subthread" under this parent; bb stores it, not this plugin. */

@@ -283,6 +283,48 @@ export async function updateIssue(client: LinearClient, issueId: string, input: 
   if (!data.issueUpdate!.success) throw new Error("Linear rejected the issue update");
 }
 
+const personSchema = z.object({ id: z.string(), name: z.string() });
+
+/** An issue's labels and the active members of its team, who can be assigned to it. */
+export async function fetchIssueOptions(client: LinearClient, issueId: string) {
+  const data = await client.request(
+    `query($id: String!) { issue(id: $id) {
+       labels(first: 50) { nodes { name color } }
+       team { members(first: 250) { nodes { id name active } } } } }`,
+    { id: issueId },
+    z.object({
+      issue: z.object({
+        labels: z.object({ nodes: z.array(z.object({ name: z.string(), color: z.string() })) }),
+        team: z.object({ members: z.object({ nodes: z.array(personSchema.extend({ active: z.boolean() })) }) }),
+      }),
+    }),
+  );
+  return {
+    labels: data.issue.labels.nodes,
+    assignees: data.issue.team.members.nodes
+      .filter((member) => member.active)
+      .map(({ id, name }) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+/** Assign an issue (null unassigns it); returns the assignee Linear recorded. */
+export async function assignIssue(client: LinearClient, issueId: string, assigneeId: string | null) {
+  const data = await client.request(
+    `mutation($id: String!, $assigneeId: String) {
+       issueUpdate(id: $id, input: { assigneeId: $assigneeId }) { success issue { assignee { id name } } } }`,
+    { id: issueId, assigneeId },
+    z.object({
+      issueUpdate: z.object({
+        success: z.boolean(),
+        issue: z.object({ assignee: personSchema.nullable() }).nullable(),
+      }),
+    }),
+  );
+  if (!data.issueUpdate.success || !data.issueUpdate.issue) throw new Error("Linear rejected the assignee change");
+  return data.issueUpdate.issue.assignee;
+}
+
 /**
  * An issue's sub-issues and their workflow states, read fresh: the board only
  * holds issues in its sync scope, and a sub-item can be assigned elsewhere.

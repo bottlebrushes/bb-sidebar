@@ -150,6 +150,7 @@ function ThreadInboxContent({
 
   const {
     activeListThreadId,
+    askingParentIds,
     pinnedBase,
     inboxBase,
     workingBase,
@@ -268,8 +269,8 @@ function ThreadInboxContent({
     [attentionParentIds, activeListThreadId, expandedShelves.inactive, inactive],
   );
   const sortedVisibleInbox = useMemo(
-    () => sortActiveThreads(visibleInbox, activeSortMode),
-    [activeSortMode, visibleInbox],
+    () => sortActiveThreads(visibleInbox, activeSortMode, askingParentIds),
+    [activeSortMode, askingParentIds, visibleInbox],
   );
   // A drag installs its listeners once, at pointer-down, but the shelf keeps
   // moving underneath it: the host pushes order changes mid-gesture. The order
