@@ -32,6 +32,7 @@ const snapshot: BoardSnapshot = {
   relations: [],
   duplicates: [],
   waits: [],
+  externalAgents: [],
   linearConfigured: false,
   linearViewerId: null,
 };

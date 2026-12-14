@@ -140,6 +140,24 @@ const cardWaitSchema = z
   .strict();
 export type CardWait = z.infer<typeof cardWaitSchema>;
 
+const EXTERNAL_AGENT_STATUSES = ["working", "waiting", "failed"] as const;
+
+/**
+ * An agent working a Linear card outside bb threads (e.g. auto-daniel, from
+ * Slack), as its plugin last reported through `board.v1.externalAgent`
+ * (external-agents.ts). `identifier` is the card's Linear identifier, upper
+ * case; `url` is where the work happens, e.g. a Slack thread.
+ */
+const externalAgentSchema = z
+  .object({
+    identifier: z.string(),
+    agent: z.string(),
+    status: z.enum(EXTERNAL_AGENT_STATUSES),
+    url: z.string().nullable(),
+  })
+  .strict();
+export type ExternalAgent = z.infer<typeof externalAgentSchema>;
+
 /**
  * The whole board in one payload. `projects` holds a row for every bb project
  * that has board state (columns are created lazily: a project with no row uses
@@ -154,12 +172,15 @@ export const boardSnapshotSchema = z
     relations: z.array(boardRelationSchema),
     duplicates: z.array(boardDuplicateSchema),
     waits: z.array(cardWaitSchema),
+    externalAgents: z.array(externalAgentSchema),
     linearConfigured: z.boolean(),
     /** The Linear user the API key belongs to; null without a key. */
     linearViewerId: z.string().nullable(),
   })
   .strict();
 export type BoardSnapshot = z.infer<typeof boardSnapshotSchema>;
+/** The snapshot fields the board's own tables hold (BoardStore.snapshot); the server adds the rest. */
+export type StoredSnapshot = Omit<BoardSnapshot, "linearConfigured" | "linearViewerId" | "waits" | "externalAgents">;
 
 /**
  * What the thread header's Linear chip shows: the thread's (or a card page's)
@@ -415,5 +436,24 @@ export const boardRpcContract = defineRpcContract({
     output: z
       .object({ columns: z.array(boardColumnSchema), cards: z.array(boardCardSchema), viewerId: z.string().nullable() })
       .strict(),
+  },
+  /**
+   * Plugins only: an agent working a Linear card outside bb threads reports
+   * what it is doing, shown on the card instead of "Needs agent". A null
+   * status clears it.
+   */
+  "board.v1.externalAgent": {
+    input: z
+      .object({
+        identifier: z.string().trim().min(1).max(200),
+        agent: z.string().trim().min(1).max(100),
+        status: z.enum(EXTERNAL_AGENT_STATUSES).nullable(),
+        url: z
+          .url({ protocol: /^https?$/ })
+          .max(2000)
+          .optional(),
+      })
+      .strict(),
+    output: z.object({}).strict(),
   },
 });

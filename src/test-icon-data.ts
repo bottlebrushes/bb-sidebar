@@ -7,6 +7,7 @@ export { default as ArrowRight01Icon } from "@hugeicons/core-free-icons/ArrowRig
 export { default as ArrowTurnBackwardIcon } from "@hugeicons/core-free-icons/ArrowTurnBackwardIcon";
 export { default as ArrowUp01Icon } from "@hugeicons/core-free-icons/ArrowUp01Icon";
 export { default as ArrowUpDownIcon } from "@hugeicons/core-free-icons/ArrowUpDownIcon";
+export { default as BotIcon } from "@hugeicons/core-free-icons/BotIcon";
 export { default as BrushCleaningIcon } from "@hugeicons/core-free-icons/BrushCleaningIcon";
 export { default as Calendar03Icon } from "@hugeicons/core-free-icons/Calendar03Icon";
 export { default as Cancel01Icon } from "@hugeicons/core-free-icons/Cancel01Icon";

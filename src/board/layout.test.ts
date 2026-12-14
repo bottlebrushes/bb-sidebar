@@ -61,6 +61,7 @@ function snapshot(partial: Partial<BoardSnapshot>): BoardSnapshot {
     relations: [],
     duplicates: [],
     waits: [],
+    externalAgents: [],
     linearConfigured: false,
     linearViewerId: null,
     ...partial,
@@ -486,6 +487,40 @@ describe("coveringAncestor", () => {
     expect(find("loose").needsAgent).toBe(true);
     expect(find("shipped").needsAgent).toBe(false);
   });
+
+  it("does not ask for an agent on a card an outside agent reports on, by its Linear identifier", () => {
+    const linear = (identifier: string) => ({ linear: { issueId: identifier, identifier, url: "u" } });
+    const daniel = { agent: "auto-daniel", url: "https://slack.example/p1" };
+    const { columns } = buildLayout({
+      snapshot: snapshot({
+        columns: localColumns("p"),
+        cards: [
+          card("working", "p:Todo", 1, linear("TRA-1")),
+          card("waiting", "p:Todo", 2, linear("TRA-2")),
+          card("failed", "p:Todo", 3, linear("TRA-3")),
+          card("unreported", "p:Todo", 4, linear("TRA-4")),
+          card("local", "p:Todo", 5),
+        ],
+        externalAgents: [
+          { identifier: "TRA-1", status: "working", ...daniel },
+          { identifier: "TRA-2", status: "waiting", ...daniel },
+          { identifier: "TRA-3", status: "failed", ...daniel },
+        ],
+      }),
+      threads: [],
+      projectId: "p",
+      projectNames: {},
+      isSettled: () => false,
+      now: 2_000,
+    });
+    const find = (id: string) => columns.flatMap((entry) => entry.cards).find((entry) => entry.card.id === id)!;
+    for (const id of ["working", "waiting", "failed"]) {
+      expect(find(id).needsAgent).toBe(false);
+      expect(find(id).externalAgent?.status).toBe(id);
+    }
+    expect(find("unreported")).toMatchObject({ externalAgent: null, needsAgent: true });
+    expect(find("local")).toMatchObject({ externalAgent: null, needsAgent: true });
+  });
 });
 
 describe("priority sort", () => {
@@ -587,6 +622,36 @@ describe("priority sort", () => {
       hiddenColumns: new Set(["backlog"]),
     });
     expect(ids(columns.find((column) => column.name === "In Progress")!.cards)).toEqual(["idle", "handled"]);
+  });
+
+  it("treats a card an outside agent is working as running, and one it waits or failed on as not", () => {
+    const linear = (identifier: string) => ({ linear: { issueId: identifier, identifier, url: "u" } });
+    const { columns } = buildLayout({
+      snapshot: snapshot({
+        columns: localColumns("p"),
+        cards: [
+          card("working", "p:In Progress", 1, { priority: 1, ...linear("TRA-1") }),
+          card("waiting", "p:In Progress", 2, { priority: 2, ...linear("TRA-2") }),
+          card("failed", "p:In Progress", 3, { priority: 3, ...linear("TRA-3") }),
+        ],
+        externalAgents: [
+          { identifier: "TRA-1", agent: "auto-daniel", status: "working", url: null },
+          { identifier: "TRA-2", agent: "auto-daniel", status: "waiting", url: null },
+          { identifier: "TRA-3", agent: "auto-daniel", status: "failed", url: null },
+        ],
+      }),
+      threads: [],
+      projectId: "p",
+      projectNames: {},
+      isSettled: () => false,
+      now: 2_000,
+      sort: "priority-unread",
+    });
+    expect(ids(columns.find((column) => column.name === "In Progress")!.cards)).toEqual([
+      "waiting",
+      "failed",
+      "working",
+    ]);
   });
 
   it("draws matches in hidden columns while revealing, and only hidden columns that hold one", () => {

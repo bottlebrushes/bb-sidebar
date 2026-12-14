@@ -124,4 +124,12 @@ export const BOARD_MIGRATIONS = [
    )`,
   // When a card thread started waiting on something else (card-waits.ts), so a long wait shows its age.
   `ALTER TABLE board_thread_waits ADD COLUMN waiting_since INTEGER`,
+  // Agents that work Linear cards outside bb threads (external-agents.ts), as their plugin last reported:
+  // one row per Linear identifier while the agent has a status; clearing the status deletes the row.
+  `CREATE TABLE IF NOT EXISTS board_external_agents (
+     identifier  TEXT PRIMARY KEY,
+     agent       TEXT NOT NULL,
+     status      TEXT NOT NULL,
+     url         TEXT
+   )`,
 ];

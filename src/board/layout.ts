@@ -1,7 +1,7 @@
 // Turns the board snapshot plus the sidebar's threads into the columns the
 // board draws. Pure, so the ordering rules are tested without React.
 import type { PluginSidebarThread } from "@get-bb/plugin-sdk/app";
-import type { BoardCard, BoardRelation, BoardSnapshot, ColumnCategory } from "./contract";
+import type { BoardCard, BoardRelation, BoardSnapshot, ColumnCategory, ExternalAgent } from "./contract";
 import { filterByProjects } from "../inbox";
 import { isThreadWorking } from "../lifecycle";
 import { sortPinnedThreads } from "../pinned-order";
@@ -41,7 +41,9 @@ export interface LayoutCard {
    * thread is working on it, so it needs no agent of its own.
    */
   coveredBy: { card: BoardCard; thread: PluginSidebarThread | null } | null;
-  /** Open, no thread of its own, and no ancestor thread working on it. */
+  /** An agent working this card outside bb threads (by its Linear identifier), e.g. auto-daniel from Slack. */
+  externalAgent: ExternalAgent | null;
+  /** Open, no thread of its own, no ancestor thread and no outside agent working on it. */
   needsAgent: boolean;
 }
 
@@ -382,18 +384,23 @@ export function buildLayout(input: LayoutInput): BoardLayout {
       })
       .map((wait) => wait.threadId),
   );
+  // Linear identifiers are upper case; the server stores reported ones upper case too.
+  const externalAgents = new Map(snapshot.externalAgents.map((agent) => [agent.identifier, agent]));
   for (const [group, cards] of cardsByGroup) {
     // Top group under "priority-unread": every card that is not running.
     // A card without a thread of its own runs when the ancestor thread
-    // handling it does ("Handled in …"); only a card nobody handles, or whose
-    // thread is idle with nothing to wake it, goes on top.
+    // handling it does ("Handled in …"), and any card runs while an outside
+    // agent works it; only a card nobody handles, or whose thread is idle
+    // with nothing to wake it, goes on top.
     const isIdle = (card: BoardCard) => {
       const threadId = card.threadId ?? coveringAncestor(card, cardsById)?.threadId ?? null;
       const thread = threadId ? threadsById.get(threadId) : undefined;
+      if (card.linear && externalAgents.get(card.linear.identifier)?.status === "working") return false;
       return !thread || (!isThreadWorking(thread) && !waitingThreadIds.has(thread.id));
     };
     group.cards = orderColumn(cards, relations, input.sort, isIdle, rank).map(({ card, depth }) => {
       const covering = coveringAncestor(card, cardsById);
+      const externalAgent = (card.linear && externalAgents.get(card.linear.identifier)) || null;
       const items = subItems.get(card.id) ?? [];
       return {
         card,
@@ -412,7 +419,8 @@ export function buildLayout(input: LayoutInput): BoardLayout {
         duplicates: foldedInto.get(card.id) ?? [],
         duplicateOf: mainOf.has(card.id) ? (cardsById.get(mainOf.get(card.id)!) ?? null) : null,
         coveredBy: covering ? { card: covering, thread: threadsById.get(covering.threadId!) ?? null } : null,
-        needsAgent: !card.threadId && !covering && !isDone(card),
+        externalAgent,
+        needsAgent: !card.threadId && !covering && !externalAgent && !isDone(card),
       };
     });
   }

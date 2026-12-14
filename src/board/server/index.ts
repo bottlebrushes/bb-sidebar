@@ -20,6 +20,7 @@ import { type CardChip, createCardChip } from "./card-chip";
 import { type CardEdits, createCardEdits } from "./card-edits";
 import { createCardNotices } from "./card-notices";
 import { createCardWaits } from "./card-waits";
+import { createExternalAgents, type ExternalAgents } from "./external-agents";
 import { checkDoneMove, type ChildCardState } from "./done-guard";
 import {
   createIssue,
@@ -117,6 +118,7 @@ export interface BoardHandlers {
   chipCandidates: CardChip["chipCandidates"];
   cardOptions: CardEdits["cardOptions"];
   setAssignee: CardEdits["setAssignee"];
+  "board.v1.externalAgent": ExternalAgents["externalAgent"];
 }
 
 export function createBoardServer(bb: BbPluginApi, db: Database.Database): BoardServer {
@@ -152,6 +154,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
 
   const publish = () => bb.realtime.publish(BOARD_CHANNEL, {});
   waits.register();
+  const externalAgents = createExternalAgents(db, publish);
   const titles = createTitleSync(bb, store, linear, publish);
   const threadLinks = createThreadLinks(bb, db);
   const chip = createCardChip(bb, store, threadLinks, {
@@ -225,6 +228,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
       linearConfigured: configured,
       linearViewerId: configured ? ((await linearViewer())?.id ?? null) : null,
       waits: waits.waits(),
+      externalAgents: externalAgents.list(),
     };
   }
 
@@ -830,6 +834,7 @@ export function createBoardServer(bb: BbPluginApi, db: Database.Database): Board
     chipCandidates: chip.chipCandidates,
     cardOptions: edits.cardOptions,
     setAssignee: edits.setAssignee,
+    "board.v1.externalAgent": externalAgents.externalAgent,
   };
 
   bb.background.service("board-linear-sync", {

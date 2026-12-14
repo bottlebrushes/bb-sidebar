@@ -17,6 +17,7 @@ import { useWorkingForDisplay } from "../../StatusSlot";
 import type { LayoutCard } from "../layout";
 import { SubCardBadge, SubCardList, type SubCardLookup } from "./SubCardList";
 import { CardWaitGlyph } from "./CardWaitGlyph";
+import { ExternalAgentGlyphs } from "./ExternalAgentGlyphs";
 import { personInitials, PriorityMark } from "./linear-glyphs";
 
 export type CardAction =
@@ -105,13 +106,15 @@ export function BoardCardView({
         .length > 0);
   const initials = card.assignee ? personInitials(card.assignee.name) : "";
   const blocked = blockers.length > 0;
-  const indicator = useThreadIndicator(thread);
+  // An outside agent working the card (e.g. auto-daniel from Slack) takes the thread's glyphs' place.
+  const ownThread = item.externalAgent ? null : thread;
+  const indicator = useThreadIndicator(ownThread);
   // A thread's own glyph wins while it shows work, a question, a failure or a queue state; otherwise
   // what its idle thread waits on replaces the unread dot, so the green dot only means it needs you.
   // Keyed on the glyph, not isWorking: a leftover background command keeps bb's resolver "working"
   // while bb itself draws the unread dot.
   const shownWait =
-    thread && wait && (!indicator || indicator === "none" || indicator === "unread-success") ? wait : null;
+    ownThread && wait && (!indicator || indicator === "none" || indicator === "unread-success") ? wait : null;
 
   return (
     <CardMenu item={item} onAction={onAction}>
@@ -185,8 +188,9 @@ export function BoardCardView({
                 {initials}
               </span>
             ) : null}
-            {thread ? (
-              <ProviderGlyph providerId={thread.providerId} provider={provider} className="size-3 [&_span]:size-3" />
+            {item.externalAgent ? <ExternalAgentGlyphs agent={item.externalAgent} /> : null}
+            {ownThread ? (
+              <ProviderGlyph providerId={ownThread.providerId} provider={provider} className="size-3 [&_span]:size-3" />
             ) : null}
             {shownWait ? (
               <CardWaitGlyph wait={shownWait} now={now} className="size-2.5" />

@@ -9,8 +9,8 @@ import {
   type BoardColumn,
   type BoardProject,
   type BoardRelation,
-  type BoardSnapshot,
   type ColumnCategory,
+  type StoredSnapshot,
 } from "../contract";
 
 export type AssigneeScope = "me" | "anyone";
@@ -1000,7 +1000,7 @@ export class BoardStore {
     };
   }
 
-  snapshot(projectIds: readonly string[]): Omit<BoardSnapshot, "linearConfigured" | "linearViewerId" | "waits"> {
+  snapshot(projectIds: readonly string[]): StoredSnapshot {
     for (const projectId of projectIds) this.ensureColumns(projectId);
     const listed = new Set(projectIds);
     return {
